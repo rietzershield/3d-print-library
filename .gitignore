@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+.venv/
+# per-user data lives in your home folder, but never commit it if it ends up here
+.design_browser*.json
+.design_browser_thumbs/

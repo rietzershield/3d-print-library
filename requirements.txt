@@ -1,0 +1,3 @@
+Pillow
+# optional: stores your Cults3D API key in Windows Credential Manager instead of a file
+keyring

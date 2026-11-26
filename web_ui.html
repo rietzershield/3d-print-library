@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>3D Print Library</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1014">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="3D Library">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/icon.png">
+<style>
+:root{
+  --bg:#0e1014; --panel:#14171d; --card:#1a1e26; --card-hover:#232836; --border:#272c38;
+  --text:#e8eaf0; --muted:#8a92a3; --accent:#7c5cff; --accent-hover:#9279ff; --select:#232838;
+  --chip-bg:#2a2450; --chip-fg:#b9a9ff; --ok:#5fd18b; --warn:#e0a050; --err:#e06060;
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,Roboto,sans-serif;
+  --sal:env(safe-area-inset-left,0px); --sar:env(safe-area-inset-right,0px);
+  --sat:env(safe-area-inset-top,0px);  --sab:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:var(--font);font-size:16px;
+  -webkit-text-size-adjust:100%;overscroll-behavior:none}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;padding-top:var(--sat)}
+button,input{font:inherit;color:inherit}
+button{touch-action:manipulation;cursor:pointer}
+.hidden{display:none!important}
+
+/* ---- buttons / inputs */
+.btn{background:var(--card);border:1px solid var(--border);border-radius:12px;min-height:44px;padding:0 18px;
+  font-weight:600;font-size:15px;white-space:nowrap}
+.btn:hover{background:var(--card-hover)}
+.btn:active{transform:scale(.98)}
+.btn.accent{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.accent:hover{background:var(--accent-hover)}
+.btn:disabled{opacity:.45;pointer-events:none}
+.btn.icon{width:44px;padding:0;font-size:20px;line-height:1;display:inline-flex;align-items:center;justify-content:center}
+input[type=text],input[type=password],input[type=search],input[type=url]{background:var(--card);border:1px solid var(--border);
+  border-radius:12px;min-height:44px;padding:0 14px;width:100%;font-size:16px;outline:none}
+input:focus{border-color:var(--accent)}
+input::placeholder{color:#5d6475}
+
+/* ---- top bar */
+.topbar{display:flex;align-items:center;gap:12px;padding:10px 20px;padding-left:calc(20px + var(--sal));padding-right:calc(20px + var(--sar));
+  background:var(--panel);border-bottom:1px solid var(--border);flex:none}
+.logo{font-size:19px;font-weight:700;display:flex;align-items:center;gap:8px;white-space:nowrap}
+.logo i{color:var(--accent);font-style:normal}
+.grow{flex:1}
+.topbar .search{width:260px;flex:none}
+#menuBtn{display:none}
+.statusrow{padding:7px 20px;padding-left:calc(20px + var(--sal));font-size:13px;color:var(--muted);background:var(--bg);
+  border-bottom:1px solid var(--border);flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prog{padding:10px 20px 12px;padding-left:calc(20px + var(--sal));padding-right:calc(20px + var(--sar));flex:none;border-bottom:1px solid var(--border)}
+.prog .row{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--muted);margin-bottom:6px}
+.prog .row span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prog .row b{color:var(--text);font-size:15px}
+.bar{height:8px;background:var(--card);border-radius:99px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .25s}
+
+/* ---- layout */
+.layout{flex:1;display:flex;min-height:0}
+.sidebar{width:300px;flex:none;background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column;
+  padding-left:var(--sal)}
+.sidebar h6{margin:0;padding:16px 20px 8px;font-size:12px;letter-spacing:.08em;color:var(--muted)}
+.artists{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:0 8px 8px}
+.artist{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:none;border:0;border-radius:12px;
+  padding:8px 10px;min-height:60px}
+.artist:hover{background:#191d26}
+.artist.sel{background:var(--select)}
+.artist .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px}
+.artist .ct{color:var(--muted);font-size:13px;background:#1c202a;border-radius:99px;padding:2px 9px}
+.artist .ct.warn{color:var(--warn)}
+.av{width:44px;height:44px;border-radius:50%;flex:none;background:#1e222c;color:var(--accent);display:flex;align-items:center;
+  justify-content:center;font-weight:700;overflow:hidden;position:relative}
+.av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.av.logo img{inset:10%;width:80%;height:80%;object-fit:contain}
+.av.big{width:92px;height:92px;font-size:30px}
+.sidefoot{padding:10px 20px calc(10px + var(--sab));border-top:1px solid var(--border);font-size:12px;color:var(--muted);
+  display:flex;gap:10px;align-items:center;justify-content:space-between}
+.sidefoot span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sidefoot button{background:none;border:0;color:var(--muted);text-decoration:underline;min-height:32px;white-space:nowrap;flex:none}
+
+.main{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:22px 28px calc(28px + var(--sab));padding-right:calc(28px + var(--sar))}
+.ahead{display:flex;gap:20px;align-items:center;margin-bottom:22px}
+.ahead h1{margin:0 0 4px;font-size:28px;line-height:1.15}
+.ahead .sub{color:var(--muted);font-size:14px;margin-bottom:12px}
+.actions{display:flex;flex-wrap:wrap;gap:10px}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:18px}
+.card{display:flex;flex-direction:column;text-align:left;background:var(--card);border:1px solid var(--border);border-radius:16px;
+  padding:8px;gap:8px;transition:border-color .15s,background .15s}
+.card:hover,.card:focus-visible{background:var(--card-hover);border-color:var(--accent);outline:none}
+.card:active{transform:scale(.985)}
+.thumb{aspect-ratio:4/3;border-radius:12px;background:#1e222c;overflow:hidden;position:relative;display:flex;align-items:center;
+  justify-content:center;color:var(--accent);font-weight:700;font-size:15px}
+.thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.thumb .n{position:absolute;right:8px;bottom:8px;background:rgba(10,11,14,.72);border-radius:99px;padding:2px 9px;font-size:12px;
+  color:#fff;font-weight:600}
+.cname{font-weight:700;font-size:15px;padding:0 4px;line-height:1.3;min-height:2.6em;display:-webkit-box;-webkit-line-clamp:2;
+  -webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.cmeta{display:flex;align-items:center;justify-content:space-between;padding:0 4px 4px;font-size:12px;color:var(--muted);gap:6px}
+.chip{display:inline-block;background:var(--chip-bg);color:var(--chip-fg);border-radius:6px;padding:2px 7px;font-size:11px;
+  font-weight:700;margin-right:4px}
+.empty{max-width:520px;margin:12vh auto;text-align:center;color:var(--muted);line-height:1.5}
+.empty h2{color:var(--text);margin:0 0 8px}
+.empty .btn{margin-top:14px}
+
+/* ---- modal sheets */
+.modal{position:fixed;inset:0;background:rgba(5,6,8,.74);display:none;align-items:center;justify-content:center;z-index:50;
+  padding:max(16px,var(--sat)) max(16px,var(--sar)) max(16px,var(--sab)) max(16px,var(--sal))}
+.modal.show{display:flex}
+.sheet{background:var(--panel);border:1px solid var(--border);border-radius:20px;width:min(920px,100%);max-height:100%;display:flex;
+  flex-direction:column;overflow:hidden}
+.sheet.narrow{width:min(560px,100%)}
+.sh-head{padding:18px 22px 14px;border-bottom:1px solid var(--border);display:flex;align-items:flex-start;gap:12px}
+.sh-head h3{margin:0 0 3px;font-size:20px}
+.sh-head p{margin:0;color:var(--muted);font-size:13px}
+.sh-body{padding:16px 22px;overflow:auto;-webkit-overflow-scrolling:touch;flex:1}
+.sh-foot{padding:14px 22px;border-top:1px solid var(--border);display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.sh-foot small{color:var(--muted);margin-right:auto;font-size:12px;min-width:200px}
+.form{display:grid;grid-template-columns:90px 1fr;gap:10px 12px;align-items:center}
+.form label{font-weight:600;font-size:14px}
+.form .hint{grid-column:2;color:var(--muted);font-size:12px;margin-top:-4px}
+.apibox{margin:14px 0;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px}
+.apibox h4{margin:0 0 10px;font-size:15px}
+.apibox .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.apibox .note{color:var(--muted);font-size:12px;margin-top:10px;line-height:1.45}
+.fstat{color:var(--muted);font-size:14px;margin:12px 0;min-height:1.4em;line-height:1.4}
+.fstat.err{color:var(--err)}
+.row{display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--border);border-radius:14px;
+  padding:10px 14px;margin-bottom:8px}
+.row input[type=checkbox]{width:26px;height:26px;accent-color:var(--accent);flex:none}
+.row .t{flex:1;min-width:0}
+.row .t b{display:block;font-size:15px;word-break:break-word}
+.row .t span{display:block;color:var(--muted);font-size:13px;word-break:break-word}
+.row .t span.saved{color:var(--ok)} .row .t span.warn{color:var(--warn)} .row .t span.failed{color:var(--err)}
+.row .t span.downloading{color:var(--accent-hover)}
+a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--text)}
+
+/* ---- folder picker */
+.plist{border:1px solid var(--border);border-radius:14px;overflow:hidden;margin-top:12px;max-height:46vh;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.pitem{display:flex;width:100%;align-items:center;gap:12px;background:var(--card);border:0;border-bottom:1px solid var(--border);
+  padding:0 16px;min-height:50px;text-align:left;font-size:15px}
+.pitem:last-child{border-bottom:0}
+.pitem:hover{background:var(--card-hover)}
+.pitem .ic{color:var(--accent)}
+.pitem span.n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pathrow{display:flex;gap:8px}
+
+/* ---- gallery */
+.gallery{position:fixed;inset:0;background:var(--bg);z-index:60;display:none;flex-direction:column;
+  padding-top:var(--sat);padding-left:var(--sal);padding-right:var(--sar)}
+.gallery.show{display:flex}
+.g-top{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--border);flex:none}
+.g-top h2{margin:0;font-size:19px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.g-top .cnt{color:var(--muted);font-size:14px;white-space:nowrap}
+.g-body{flex:1;min-height:0;display:flex}
+.g-stage{flex:1;min-width:0;position:relative;display:flex;align-items:center;justify-content:center;padding:14px;touch-action:pan-y pinch-zoom}
+.g-stage img{max-width:100%;max-height:100%;object-fit:contain;border-radius:12px;user-select:none;-webkit-user-drag:none}
+.g-nav{position:absolute;top:50%;transform:translateY(-50%);width:54px;height:54px;border-radius:50%;background:rgba(20,23,29,.82);
+  border:1px solid var(--border);font-size:26px;display:flex;align-items:center;justify-content:center;z-index:2}
+.g-nav.l{left:14px}.g-nav.r{right:14px}
+.g-thumbs{flex:none;background:var(--panel);overflow:auto;-webkit-overflow-scrolling:touch;padding:12px}
+@media (orientation:landscape) and (min-width:700px){
+  .g-body{flex-direction:row}
+  .g-thumbs{width:250px;border-left:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:10px;align-content:start}
+}
+@media (orientation:portrait),(max-width:699px){
+  .g-body{flex-direction:column}
+  .g-thumbs{border-top:1px solid var(--border);display:flex;gap:10px;padding-bottom:calc(12px + var(--sab))}
+  .g-thumbs .gt{width:104px;flex:none}
+}
+.gt{aspect-ratio:4/3;border-radius:10px;overflow:hidden;border:2px solid var(--border);padding:0;background:#1e222c;position:relative}
+.gt img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.gt.sel{border-color:var(--accent)}
+.g-empty{color:var(--muted);text-align:center;line-height:1.5}
+
+/* ---- login / toast */
+.login{position:fixed;inset:0;background:var(--bg);z-index:100;display:none;align-items:center;justify-content:center;padding:20px}
+.login.show{display:flex}
+.login .box{background:var(--panel);border:1px solid var(--border);border-radius:22px;padding:32px;width:min(380px,100%);text-align:center}
+.login h2{margin:0 0 6px}
+.login p{color:var(--muted);margin:0 0 18px;font-size:14px;line-height:1.45}
+.login input{text-align:center;font-size:26px;letter-spacing:.35em;min-height:56px;margin-bottom:12px}
+.login .btn{width:100%}
+.login .e{color:var(--err);font-size:14px;min-height:1.4em;margin-top:10px}
+.toast{position:fixed;left:50%;bottom:calc(24px + var(--sab));transform:translateX(-50%) translateY(20px);background:#262b38;border:1px solid var(--border);
+  border-radius:99px;padding:12px 22px;opacity:0;pointer-events:none;transition:.25s;z-index:200;max-width:90vw;font-size:15px}
+.toast.show{opacity:1;transform:translateX(-50%)}
+.toast.err{border-color:var(--err);color:#ffd0d0}
+.scrim{position:fixed;inset:0;background:rgba(5,6,8,.6);z-index:30;display:none}
+
+/* ---- portrait iPad / phones: artists in a slide-over drawer */
+@media (max-width:899px){
+  #menuBtn{display:inline-flex}
+  .topbar .search{width:auto;flex:1;min-width:120px}
+  .logo span{display:none}
+  .sidebar{position:fixed;left:0;top:0;bottom:0;z-index:40;width:min(320px,86vw);transform:translateX(-102%);transition:transform .25s;
+    padding-top:var(--sat);box-shadow:0 0 40px rgba(0,0,0,.5)}
+  .sidebar.open{transform:none}
+  .scrim.show{display:block}
+  .main{padding:18px 16px calc(24px + var(--sab))}
+  .topbar{padding:10px 12px;gap:8px}
+  .btn.hide-sm span{display:none}
+  .ahead h1{font-size:24px}
+  .form{grid-template-columns:1fr}
+  .form .hint{grid-column:1}
+  .apibox .two{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+
+<!-- LOGIN -->
+<div class="login" id="login"><div class="box">
+  <h2>◆ 3D Print Library</h2>
+  <p>Enter the PIN shown in the window on your PC.</p>
+  <input id="pin" type="password" inputmode="numeric" autocomplete="one-time-code" placeholder="••••••" aria-label="PIN">
+  <button class="btn accent" id="pinGo">Open library</button>
+  <div class="e" id="pinErr"></div>
+</div></div>
+
+<!-- TOP -->
+<div class="topbar">
+  <button class="btn icon" id="menuBtn" aria-label="Artists">☰</button>
+  <div class="logo"><i>◆</i><span>3D Print Library</span></div>
+  <div class="grow"></div>
+  <input class="search" id="q" type="search" placeholder="Search artists or designs" autocomplete="off" autocapitalize="off" enterkeyhint="search">
+  <button class="btn accent" id="chooseBtn">Choose folder…</button>
+  <button class="btn" id="scanBtn">Scan folder</button>
+</div>
+<div class="statusrow" id="status"></div>
+<div class="prog hidden" id="prog">
+  <div class="row"><span id="progLabel"></span><b id="progPct">0%</b></div>
+  <div class="bar"><i id="progBar"></i></div>
+</div>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <h6>ARTISTS</h6>
+    <div class="artists" id="artists"></div>
+    <div class="sidefoot"><span id="rootTxt"></span><button id="logoutBtn" class="hidden">Sign out</button></div>
+  </aside>
+  <main class="main" id="main"></main>
+</div>
+<div class="scrim" id="scrim"></div>
+
+<!-- GALLERY -->
+<div class="gallery" id="gallery">
+  <div class="g-top">
+    <button class="btn icon" id="gClose" aria-label="Close">✕</button>
+    <h2 id="gTitle"></h2><span id="gChips"></span>
+    <div class="grow"></div>
+    <span class="cnt" id="gCount"></span>
+    <button class="btn hide-sm" id="gOpen">Show on PC</button>
+    <a class="btn hide-sm" id="gFull" target="_blank" rel="noopener">Full size</a>
+  </div>
+  <div class="g-body">
+    <div class="g-stage" id="gStage">
+      <button class="g-nav l" id="gPrev" aria-label="Previous">‹</button>
+      <img id="gImg" alt="" draggable="false">
+      <div class="g-empty hidden" id="gEmpty"></div>
+      <button class="g-nav r" id="gNext" aria-label="Next">›</button>
+    </div>
+    <div class="g-thumbs" id="gThumbs"></div>
+  </div>
+</div>
+
+<!-- FOLDER PICKER -->
+<div class="modal" id="picker"><div class="sheet narrow">
+  <div class="sh-head"><div style="flex:1"><h3>Choose the library folder</h3>
+    <p>This is a folder on the PC that runs the server - the one that contains one sub-folder per artist.</p></div>
+    <button class="btn icon" data-close="picker" aria-label="Close">✕</button></div>
+  <div class="sh-body">
+    <div class="pathrow"><input type="text" id="pPath" placeholder="Type a folder path…" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="btn" id="pGo">Go</button></div>
+    <div class="plist" id="pList"></div>
+  </div>
+  <div class="sh-foot"><small id="pErr"></small><button class="btn" data-close="picker">Cancel</button><button class="btn accent" id="pUse">Scan this folder</button></div>
+</div></div>
+
+<!-- FIND MISSING PICTURES -->
+<div class="modal" id="finder"><div class="sheet">
+  <div class="sh-head"><div style="flex:1"><h3>Find missing pictures</h3><p id="fSub"></p></div>
+    <button class="btn icon" data-close="finder" aria-label="Close">✕</button></div>
+  <div class="sh-body">
+    <div class="form">
+      <label for="fGum">Gumroad</label><input type="url" id="fGum" placeholder="https://artistname.gumroad.com" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label for="fCults">Cults3D</label><input type="url" id="fCults" placeholder="https://cults3d.com/en/users/ArtistName" autocapitalize="off" autocorrect="off" spellcheck="false">
+    </div>
+    <div class="apibox">
+      <h4>Cults3D API (recommended)</h4>
+      <div class="two">
+        <input type="text" id="fNick" placeholder="Your Cults3D nick" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <input type="password" id="fKey" placeholder="API key" autocomplete="off">
+      </div>
+      <div style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn" id="fTest">Test login</button><span class="fstat" id="fTestMsg" style="margin:0"></span>
+      </div>
+      <div class="note">Your Cults3D <b>nick</b> (not your e-mail) and an API key from cults3d.com/en/api/keys. They are saved on the PC, never in the browser. Leave the key empty to use the saved one.</div>
+    </div>
+    <button class="btn accent" id="fSearch" style="width:100%">Search</button>
+    <div class="fstat" id="fStat"></div>
+    <div id="fRows"></div>
+  </div>
+  <div class="sh-foot"><small>Saved to &lt;artist&gt;/&lt;model&gt;/Renders/ on the PC. Pictures belong to their artists - for your own library only.</small>
+    <button class="btn" data-close="finder">Close</button><button class="btn accent" id="fDl" disabled>Download selected</button></div>
+</div></div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const enc = encodeURIComponent;
+const safeGet = k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
+const safeSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+const initials = n => (n.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join("") || "?").toUpperCase();
+const when = t => t ? new Date(t * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"}) : "unknown";
+
+const S = {lib: null, artist: null, key: safeGet("artist"), q: "", job: null, seen: null, pinRequired: false, timer: null};
+
+/* ------------------------------------------------------------------ api */
+async function api(path, body) {
+  const opt = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+  const r = await fetch(path, opt);
+  if (r.status === 401) { showLogin(); throw new Error("login"); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(data.error || "Error " + r.status); e.data = data; throw e; }
+  return data;
+}
+let toastTimer;
+function toast(msg, err) {
+  const t = $("#toast"); t.textContent = msg; t.className = "toast show" + (err ? " err" : "");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = "toast", 3800);
+}
+const openModal = id => $("#" + id).classList.add("show");
+const closeModal = id => $("#" + id).classList.remove("show");
+document.addEventListener("click", e => { const c = e.target.closest("[data-close]"); if (c) closeModal(c.dataset.close); });
+document.querySelectorAll(".modal").forEach(m => m.addEventListener("click", e => { if (e.target === m) m.classList.remove("show"); }));
+
+/* ---------------------------------------------------------------- login */
+function showLogin() { $("#login").classList.add("show"); setTimeout(() => $("#pin").focus(), 50); }
+async function doLogin() {
+  $("#pinErr").textContent = "";
+  try {
+    await api("/api/login", {pin: $("#pin").value});
+    $("#login").classList.remove("show"); $("#pin").value = ""; init();
+  } catch (e) { $("#pinErr").textContent = e.message; $("#pin").select(); }
+}
+$("#pinGo").onclick = doLogin;
+$("#pin").addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
+$("#logoutBtn").onclick = async () => { await api("/api/logout", {}).catch(() => {}); location.reload(); };
+
+/* ------------------------------------------------------------- library */
+async function loadLibrary() {
+  S.lib = await api("/api/library?q=" + enc(S.q));
+  renderTop(); renderSidebar();
+  const keys = S.lib.artists.map(a => a.key);
+  if (!keys.includes(S.key)) S.key = keys[0] || "";
+  await loadArtist();
+}
+async function loadArtist() {
+  if (!S.key) { S.artist = null; renderMain(); return; }
+  try { S.artist = await api("/api/artist?key=" + enc(S.key) + "&q=" + enc(S.q)); }
+  catch (e) { S.artist = null; }
+  renderMain(); renderSidebar();
+}
+const running = () => S.job && S.job.state === "running";
+
+function renderTop() {
+  const L = S.lib, st = $("#status");
+  if (L.has_scan) {
+    const shown = L.artists.length, tot = L.total_artists;
+    st.textContent = `${shown === tot ? tot : shown + " of " + tot} artists · ${L.total_designs} designs · last scanned ${when(L.scanned_at)}` +
+      (L.root && !L.root_exists ? " · folder not found on the PC (drive disconnected?)" : "");
+  } else if (L.root) st.textContent = `No scan yet · press “Scan folder” to scan ${L.root}`;
+  else st.textContent = "No scan yet · choose the folder that contains your artists' designs";
+  $("#scanBtn").textContent = L.has_scan ? "Rescan all" : "Scan folder";
+  $("#scanBtn").disabled = !L.root || running();
+  $("#chooseBtn").disabled = running();
+  $("#rootTxt").textContent = L.root || "";
+  $("#rootTxt").title = L.root || "";
+  $("#logoutBtn").classList.toggle("hidden", !S.pinRequired);
+}
+
+function avatar(id, name, big, logo) {
+  const w = big ? 192 : 96;
+  return `<div class="av${big ? " big" : ""}${logo ? " logo" : ""}">${esc(initials(name))}${id ? `<img src="/thumb/${id}?w=${w}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ""}</div>`;
+}
+function renderSidebar() {
+  const list = S.lib ? S.lib.artists : [];
+  $("#artists").innerHTML = list.map(a => `
+    <button class="artist${a.key === S.key ? " sel" : ""}" data-key="${esc(a.key)}">
+      ${avatar(a.avatar, a.name, false, a.avatar_logo)}<span class="nm">${esc(a.name)}</span>
+      <span class="ct${a.missing ? " warn" : ""}" title="${a.missing ? a.missing + " without pictures" : ""}">${a.count}</span>
+    </button>`).join("") || `<div style="padding:16px 12px;color:var(--muted);font-size:14px">${S.lib && S.lib.has_scan ? "Nothing matches your search." : "No artists yet."}</div>`;
+}
+$("#artists").addEventListener("click", e => {
+  const b = e.target.closest(".artist"); if (!b) return;
+  S.key = b.dataset.key; safeSet("artist", S.key); closeDrawer(); loadArtist();
+});
+
+function renderMain() {
+  const m = $("#main"), L = S.lib, A = S.artist;
+  m.scrollTop = 0;
+  if (!A) {
+    let h;
+    if (!L || (!L.has_scan && !L.root)) h = `<div class="empty"><h2>Welcome</h2>Choose the folder on your PC that holds your artists' designs. The first scan can take a while for a big library - after that everything is saved and opens instantly.<br><button class="btn accent" onclick="openPicker()">Choose folder…</button></div>`;
+    else if (!L.has_scan) h = `<div class="empty"><h2>No scan yet</h2>Library folder:<br><b>${esc(L.root)}</b><br><button class="btn accent" onclick="startScan()">Scan folder</button></div>`;
+    else h = `<div class="empty"><h2>No match</h2>No artists or designs match your search.</div>`;
+    m.innerHTML = h; return;
+  }
+  const busy = running();
+  const sub = `${A.designs.length} design${A.designs.length === 1 ? "" : "s"} · tap a design to see all its pictures` +
+    (A.missing ? ` · ${A.missing} without pictures` : "") + (A.scanned_at ? ` · scanned ${when(A.scanned_at)}` : "");
+  m.innerHTML = `
+    <div class="ahead">${avatar(A.avatar, A.name, true, A.avatar_logo)}
+      <div><h1>${esc(A.name)}</h1><div class="sub">${esc(sub)}</div>
+        <div class="actions">
+          ${A.missing ? `<button class="btn accent" id="aFind">Find missing pictures (${A.missing})</button>` : ""}
+          <button class="btn" id="aRescan" ${busy ? "disabled" : ""}>Rescan artist</button>
+          <button class="btn" id="aOpen">Show on PC</button>
+        </div></div></div>
+    <div class="grid" id="grid">${A.designs.map(card).join("")}</div>`;
+  const f = $("#aFind"); if (f) f.onclick = openFinder;
+  $("#aRescan").onclick = async () => { try { await api("/api/rescan-artist", {key: A.key}); kick(); toast("Rescanning " + A.name); } catch (e) { toast(e.message, true); } };
+  $("#aOpen").onclick = () => showOnPc({artist: A.key});
+}
+function card(d) {
+  const chips = d.types.slice(0, 3).map(t => `<span class="chip">${esc(t)}</span>`).join("");
+  return `<button class="card" data-id="${esc(d.id)}">
+    <div class="thumb">${d.cover ? "" : "No preview"}${d.cover ? `<img src="/thumb/${d.cover}?w=480" alt="" loading="lazy" decoding="async">` : ""}${d.images.length > 1 ? `<span class="n">▣ ${d.images.length}</span>` : ""}</div>
+    <div class="cname">${esc(d.name)}</div>
+    <div class="cmeta"><span>${chips}</span><span>${d.files} file${d.files === 1 ? "" : "s"}</span></div></button>`;
+}
+$("#main").addEventListener("click", e => {
+  const c = e.target.closest(".card"); if (c) openGallery(c.dataset.id);
+});
+async function showOnPc(target) {
+  try { await api("/api/open", target); toast("Opened on the PC"); } catch (e) { toast(e.message, true); }
+}
+
+/* ------------------------------------------------------ scan + polling */
+async function startScan(folder) {
+  try { await api("/api/scan", folder ? {folder} : {}); toast("Scan started"); kick(); }
+  catch (e) { toast(e.message, true); }
+}
+$("#scanBtn").onclick = () => startScan();
+$("#chooseBtn").onclick = () => openPicker();
+
+function renderProgress() {
+  const j = S.job, p = $("#prog");
+  if (j && j.state === "running") {
+    p.classList.remove("hidden");
+    $("#progLabel").textContent = `${j.kind === "artist" ? "Rescanning" : "Scanning"}: ${j.label}   (${j.done} of ${j.total} items)`;
+    $("#progPct").textContent = j.pct + "%"; $("#progBar").style.width = j.pct + "%";
+  } else p.classList.add("hidden");
+  if (S.lib) { $("#scanBtn").disabled = !S.lib.root || running(); $("#chooseBtn").disabled = running(); }
+  const r = $("#aRescan"); if (r) r.disabled = running();
+}
+function onStatus(j) {
+  S.job = j; renderProgress();
+  if (S.seen === null) { S.seen = j.finished; return; }
+  if (j.finished !== S.seen) {
+    S.seen = j.finished;
+    if (j.state === "error") toast("Scan failed: " + j.error, true);
+    loadLibrary().catch(() => {});
+  }
+}
+async function tick() {
+  clearTimeout(S.timer);
+  try { onStatus(await api("/api/status")); } catch (e) {}
+  S.timer = setTimeout(tick, running() ? 500 : 2500);
+}
+const kick = () => { S.timer && clearTimeout(S.timer); setTimeout(tick, 150); };
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.lib) { loadLibrary().catch(() => {}); kick(); } });
+
+/* ---------------------------------------------------------------- search */
+let qTimer;
+$("#q").addEventListener("input", e => {
+  clearTimeout(qTimer); qTimer = setTimeout(() => { S.q = e.target.value.trim(); loadLibrary().catch(() => {}); }, 250);
+});
+
+/* ---------------------------------------------------------------- drawer */
+const closeDrawer = () => { $("#sidebar").classList.remove("open"); $("#scrim").classList.remove("show"); };
+$("#menuBtn").onclick = () => { $("#sidebar").classList.toggle("open"); $("#scrim").classList.toggle("show"); };
+$("#scrim").onclick = closeDrawer;
+
+/* --------------------------------------------------------------- gallery */
+const G = {d: null, i: 0};
+function openGallery(id) {
+  const d = S.artist.designs.find(x => x.id === id); if (!d) return;
+  G.d = d; G.i = 0;
+  $("#gTitle").textContent = d.name;
+  $("#gChips").innerHTML = d.types.slice(0, 4).map(t => `<span class="chip">${esc(t)}</span>`).join("");
+  $("#gThumbs").innerHTML = d.images.map((im, n) => `<button class="gt" data-n="${n}" aria-label="Picture ${n + 1}"><img src="/thumb/${im}?w=360" alt="" loading="lazy" decoding="async"></button>`).join("");
+  $("#gallery").classList.add("show"); showPic(0);
+}
+function showPic(n) {
+  const d = G.d, N = d.images.length;
+  const multi = N > 1;
+  $("#gPrev").classList.toggle("hidden", !multi); $("#gNext").classList.toggle("hidden", !multi);
+  $("#gThumbs").classList.toggle("hidden", !multi);
+  if (!N) {
+    $("#gImg").classList.add("hidden"); $("#gFull").classList.add("hidden"); $("#gCount").textContent = "";
+    const e = $("#gEmpty"); e.classList.remove("hidden");
+    e.innerHTML = `No pictures for this model yet.<br><br>${S.artist.missing ? `<button class="btn accent" id="gFind">Find missing pictures</button>` : ""}`;
+    const b = $("#gFind"); if (b) b.onclick = () => { closeGallery(); openFinder(); };
+    return;
+  }
+  $("#gEmpty").classList.add("hidden"); $("#gImg").classList.remove("hidden"); $("#gFull").classList.remove("hidden");
+  G.i = (n + N) % N;
+  const id = d.images[G.i];
+  $("#gImg").src = "/img/" + id; $("#gFull").href = "/img/" + id;
+  $("#gCount").textContent = `${G.i + 1} / ${N}`;
+  document.querySelectorAll("#gThumbs .gt").forEach((t, k) => t.classList.toggle("sel", k === G.i));
+  const sel = $("#gThumbs .gt.sel"); if (sel) sel.scrollIntoView({block: "nearest", inline: "center"});
+  [1, -1].forEach(o => { const im = new Image(); im.src = "/img/" + d.images[(G.i + o + N) % N]; });
+}
+function closeGallery() { $("#gallery").classList.remove("show"); $("#gImg").removeAttribute("src"); }
+$("#gClose").onclick = closeGallery;
+$("#gPrev").onclick = () => showPic(G.i - 1);
+$("#gNext").onclick = () => showPic(G.i + 1);
+$("#gOpen").onclick = () => showOnPc({design: G.d.id});
+$("#gThumbs").addEventListener("click", e => { const t = e.target.closest(".gt"); if (t) showPic(+t.dataset.n); });
+document.addEventListener("keydown", e => {
+  if (!$("#gallery").classList.contains("show")) { if (e.key === "Escape") document.querySelectorAll(".modal.show").forEach(m => m.classList.remove("show")); return; }
+  if (e.key === "ArrowLeft") showPic(G.i - 1); else if (e.key === "ArrowRight") showPic(G.i + 1); else if (e.key === "Escape") closeGallery();
+});
+let tx = null;
+$("#gStage").addEventListener("touchstart", e => { tx = e.touches.length === 1 ? {x: e.touches[0].clientX, y: e.touches[0].clientY} : null; }, {passive: true});
+$("#gStage").addEventListener("touchend", e => {
+  if (!tx || (window.visualViewport && window.visualViewport.scale > 1.05)) { tx = null; return; }
+  const t = e.changedTouches[0], dx = t.clientX - tx.x, dy = t.clientY - tx.y; tx = null;
+  if (Math.abs(dx) > 55 && Math.abs(dy) < 90 && G.d.images.length > 1) showPic(G.i + (dx < 0 ? 1 : -1));
+}, {passive: true});
+
+/* --------------------------------------------------------- folder picker */
+const P = {path: "", parent: null};
+async function openPicker() {
+  openModal("picker");
+  await pickerLoad(S.lib && S.lib.root_exists ? S.lib.root : "");
+}
+async function pickerLoad(path) {
+  $("#pErr").textContent = "";
+  try {
+    const r = await api("/api/browse?path=" + enc(path || ""));
+    P.path = r.path; P.parent = r.parent; $("#pPath").value = r.path;
+    let h = "";
+    if (r.parent !== null) h += `<button class="pitem" data-path="${esc(r.parent)}"><span class="ic">↰</span><span class="n">Up one level</span></button>`;
+    h += r.dirs.map(d => `<button class="pitem" data-path="${esc(d.path)}"><span class="ic">▸</span><span class="n">${esc(d.name)}</span></button>`).join("");
+    if (!r.dirs.length) h += `<div style="padding:16px;color:var(--muted);font-size:14px">No sub-folders here.</div>`;
+    $("#pList").innerHTML = h; $("#pList").scrollTop = 0;
+    $("#pUse").disabled = !r.path;
+  } catch (e) { $("#pErr").textContent = e.message; }
+}
+$("#pList").addEventListener("click", e => { const b = e.target.closest(".pitem"); if (b) pickerLoad(b.dataset.path); });
+$("#pGo").onclick = () => pickerLoad($("#pPath").value.trim());
+$("#pPath").addEventListener("keydown", e => { if (e.key === "Enter") pickerLoad($("#pPath").value.trim()); });
+$("#pUse").onclick = () => { if (P.path) { closeModal("picker"); startScan(P.path); } };
+
+/* ------------------------------------------------------- picture finder */
+const F = {id: null, rows: [], checked: {}, state: "", timer: null};
+async function openFinder() {
+  if (!S.artist) return;
+  F.id = null; F.rows = []; F.checked = {}; F.state = "";
+  $("#fRows").innerHTML = ""; $("#fStat").textContent = ""; $("#fStat").className = "fstat"; $("#fTestMsg").textContent = "";
+  $("#fSub").textContent = `${S.artist.name} · ${S.artist.missing} model(s) without pictures. Paste the artist's shop page below.`;
+  $("#fKey").value = "";
+  try {
+    const l = await api("/api/finder/links?key=" + enc(S.key));
+    $("#fGum").value = l.gumroad; $("#fCults").value = l.cults; $("#fNick").value = l.nick;
+    $("#fKey").placeholder = l.has_key ? "API key (saved - leave empty to use it)" : "API key";
+  } catch (e) {}
+  syncFinderButtons(); openModal("finder");
+}
+function syncFinderButtons() {
+  const busy = F.state === "searching" || F.state === "downloading";
+  $("#fSearch").disabled = busy;
+  $("#fDl").disabled = busy || !(F.state === "ready" || F.state === "done") || !F.rows.some(r => r.product !== null && F.checked[r.design]);
+}
+$("#fTest").onclick = async () => {
+  const m = $("#fTestMsg"); m.className = "fstat"; m.style.margin = "0"; m.textContent = "Testing…";
+  try {
+    const r = await api("/api/finder/test", {nick: $("#fNick").value.trim(), key: $("#fKey").value.trim()});
+    m.textContent = r.ok ? `Connected as “${r.nick}”. Login saved.` : r.error; m.className = "fstat" + (r.ok ? "" : " err");
+  } catch (e) { m.textContent = e.message; m.className = "fstat err"; }
+  m.style.margin = "0";
+};
+$("#fSearch").onclick = async () => {
+  F.state = "searching"; F.rows = []; F.checked = {}; $("#fRows").innerHTML = ""; syncFinderButtons();
+  const s = $("#fStat"); s.className = "fstat"; s.textContent = "Starting…";
+  try {
+    const r = await api("/api/finder/search", {artist: S.key, gumroad: $("#fGum").value.trim(), cults: $("#fCults").value.trim(),
+      nick: $("#fNick").value.trim(), key: $("#fKey").value.trim()});
+    F.id = r.id; pollFinder();
+  } catch (e) { F.state = ""; s.className = "fstat err"; s.textContent = e.message; syncFinderButtons(); }
+};
+async function pollFinder() {
+  clearTimeout(F.timer);
+  let j;
+  try { j = await api("/api/finder/job?id=" + F.id); } catch (e) { F.timer = setTimeout(pollFinder, 1500); return; }
+  const first = F.state === "searching" && j.state !== "searching";
+  F.state = j.state; F.rows = j.rows;
+  if (first) j.rows.forEach(r => F.checked[r.design] = r.checked);
+  const s = $("#fStat"); s.textContent = j.status; s.className = "fstat" + (j.state === "error" || (j.state === "ready" && j.errors.length && !j.n_products) ? " err" : "");
+  renderFinderRows(); syncFinderButtons();
+  if (j.state === "searching" || j.state === "downloading") F.timer = setTimeout(pollFinder, 700);
+  else if (j.state === "done") kick();
+}
+function renderFinderRows() {
+  const q = x => enc(`${S.artist ? S.artist.name : ""} ${x}`);
+  $("#fRows").innerHTML = F.rows.map(r => {
+    const has = r.product !== null;
+    const text = r.result ? r.result : r.status === "queued" ? "Waiting…" : r.status === "downloading" ? "Downloading…" :
+      has ? `→ ${esc(r.title)} · ${esc(r.source)} · ${Math.round(r.score * 100)}% match` : "No match found on the shop page(s)";
+    return `<div class="row">${has ? `<input type="checkbox" data-d="${esc(r.design)}" ${F.checked[r.design] ? "checked" : ""} aria-label="Select">` : ""}
+      <div class="t"><b>${esc(r.name)}</b><span class="${esc(r.status)}">${r.result ? esc(text) : text}</span></div>
+      ${has ? `<a class="btn" href="${esc(r.url)}" target="_blank" rel="noopener">View page</a>`
+            : `<a class="btn" href="https://cults3d.com/en/search?q=${q(r.name)}" target="_blank" rel="noopener">Search online</a>`}</div>`;
+  }).join("");
+}
+$("#fRows").addEventListener("change", e => { const c = e.target.closest("input[type=checkbox]"); if (c) { F.checked[c.dataset.d] = c.checked; syncFinderButtons(); } });
+$("#fDl").onclick = async () => {
+  const picks = F.rows.filter(r => r.product !== null && F.checked[r.design]).map(r => r.design);
+  try { await api("/api/finder/download", {job: F.id, picks}); F.state = "downloading"; syncFinderButtons(); pollFinder(); }
+  catch (e) { toast(e.message, true); }
+};
+
+/* ------------------------------------------------------------------ boot */
+async function init() {
+  try { await loadLibrary(); } catch (e) { if (e.message !== "login") toast(e.message, true); return; }
+  S.seen = null; tick();
+}
+(async () => {
+  try {
+    const s = await (await fetch("/api/session")).json();
+    S.pinRequired = s.pin_required;
+    if (s.pin_required && !s.authed) showLogin(); else init();
+  } catch (e) { $("#status").textContent = "Cannot reach the server. Is it still running on your PC?"; }
+})();
+</script>
+</body>
+</html>
