@@ -316,13 +316,14 @@ class Gallery(tk.Toplevel):
 class ImageFinder(tk.Toplevel):
     """Finds pictures for an artist's models that have none, via their Gumroad / Cults3D page."""
 
-    def __init__(self, app, key):
+    def __init__(self, app, key, rescan=False):
         super().__init__(app)
-        self.app, self.key = app, key
+        self.app, self.key, self.rescan = app, key, rescan
         self.art = app.artists[key]
-        self.missing = [d for d in self.art["designs"] if not d.get("images")]
+        # rescan=True looks at every model (also those that already have pictures)
+        self.missing = list(self.art["designs"]) if rescan else [d for d in self.art["designs"] if not d.get("images")]
         self.rows, self.busy, self.api_count = [], False, 0
-        self.title(f"Find missing pictures – {self.art['name']}")
+        self.title(f"{'Rescan pictures online' if rescan else 'Find missing pictures'} – {self.art['name']}")
         self.configure(bg=BG)
         self.geometry(f"{px(960)}x{px(780)}")
         self.minsize(px(720), px(560))
@@ -331,9 +332,12 @@ class ImageFinder(tk.Toplevel):
         head.pack(fill="x")
         hi = tk.Frame(head, bg=PANEL)
         hi.pack(fill="x", padx=px(20), pady=px(14))
-        tk.Label(hi, text="Find missing pictures", bg=PANEL, fg=TEXT, font=(FONT, 14, "bold")).pack(anchor="w")
-        tk.Label(hi, text=f"{self.art['name']}  ·  {len(self.missing)} model(s) without pictures. "
-                          "Paste the artist's shop page below.", bg=PANEL, fg=MUTED, font=(FONT, 9)).pack(anchor="w")
+        tk.Label(hi, text="Rescan pictures online" if rescan else "Find missing pictures", bg=PANEL, fg=TEXT,
+                 font=(FONT, 14, "bold")).pack(anchor="w")
+        sub = (f"{len(self.missing)} model(s), including those that already have pictures. Only new pictures are added."
+               if rescan else f"{len(self.missing)} model(s) without pictures.")
+        tk.Label(hi, text=f"{self.art['name']}  ·  {sub} Paste the artist's shop page below.", bg=PANEL, fg=MUTED,
+                 font=(FONT, 9)).pack(anchor="w")
         tk.Frame(self, bg=BORDER, height=1).pack(fill="x")
 
         links = load_config().get("links", {}).get(key, {})
@@ -516,7 +520,9 @@ class ImageFinder(tk.Toplevel):
         status = tk.Label(txt, bg=CARD, fg=MUTED, font=(FONT, 9), anchor="w")
         status.pack(anchor="w")
         if prod:
-            status.config(text=f"→ {prod['title']}   ·   {prod['source']}   ·   {int(score * 100)}% match")
+            have = len(d.get("images") or [])
+            status.config(text=f"→ {prod['title']}   ·   {prod['source']}   ·   {int(score * 100)}% match"
+                               + (f"   ·   has {have} picture(s) already" if have else ""))
             ttk.Button(f, text="View page", style="Ghost.TButton",
                        command=lambda u=prod["url"]: webbrowser.open(u)).pack(side="right", padx=px(10))
         else:
@@ -708,6 +714,7 @@ class App(tk.Tk):
         self.hdr_btn = ttk.Button(actions, text="Open artist folder", style="Ghost.TButton")
         self.hdr_rescan = ttk.Button(actions, text="Rescan artist", style="Ghost.TButton")
         self.hdr_find = ttk.Button(actions, text="Find missing pictures", style="Accent.TButton")
+        self.hdr_rescan_pics = ttk.Button(actions, text="Rescan pictures online", style="Ghost.TButton")
 
         wrap = tk.Frame(right, bg=BG)
         wrap.pack(fill="both", expand=True)
@@ -897,7 +904,7 @@ class App(tk.Tk):
             self.hdr_img.config(image="")
             self.hdr_name.config(text="")
             self.hdr_sub.config(text="")
-            for b in (self.hdr_btn, self.hdr_rescan, self.hdr_find):
+            for b in (self.hdr_btn, self.hdr_rescan, self.hdr_find, self.hdr_rescan_pics):
                 b.pack_forget()
             msg = ("No scan yet - choose a folder to get started" if not (self.artists or self.root_dir)
                    else "Press “Scan folder” to scan your library" if not self.artists
@@ -924,6 +931,8 @@ class App(tk.Tk):
         if missing:
             self.hdr_find.config(text=f"Find missing pictures ({missing})", command=lambda k=key: ImageFinder(self, k))
             self.hdr_find.pack(side="left", padx=(0, px(8)))
+        self.hdr_rescan_pics.config(command=lambda k=key: ImageFinder(self, k, rescan=True))
+        self.hdr_rescan_pics.pack(side="left", padx=(0, px(8)))
         self.hdr_rescan.config(command=lambda k=key: self.rescan_artist(k))
         self.hdr_rescan.state(["disabled"] if self.scanning else ["!disabled"])
         self.hdr_rescan.pack(side="left", padx=(0, px(8)))

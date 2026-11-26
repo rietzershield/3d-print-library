@@ -284,7 +284,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--te
 
 <!-- FIND MISSING PICTURES -->
 <div class="modal" id="finder"><div class="sheet">
-  <div class="sh-head"><div style="flex:1"><h3>Find missing pictures</h3><p id="fSub"></p></div>
+  <div class="sh-head"><div style="flex:1"><h3 id="fTitle">Find missing pictures</h3><p id="fSub"></p></div>
     <button class="btn icon" data-close="finder" aria-label="Close">✕</button></div>
   <div class="sh-body">
     <div class="form">
@@ -423,11 +423,13 @@ function renderMain() {
       <div><h1>${esc(A.name)}</h1><div class="sub">${esc(sub)}</div>
         <div class="actions">
           ${A.missing ? `<button class="btn accent" id="aFind">Find missing pictures (${A.missing})</button>` : ""}
+          <button class="btn" id="aRescanPics">Rescan pictures online</button>
           <button class="btn" id="aRescan" ${busy ? "disabled" : ""}>Rescan artist</button>
           <button class="btn" id="aOpen">Show on PC</button>
         </div></div></div>
     <div class="grid" id="grid">${A.designs.map(card).join("")}</div>`;
-  const f = $("#aFind"); if (f) f.onclick = openFinder;
+  const f = $("#aFind"); if (f) f.onclick = () => openFinder(false);
+  $("#aRescanPics").onclick = () => openFinder(true);
   $("#aRescan").onclick = async () => { try { await api("/api/rescan-artist", {key: A.key}); kick(); toast("Rescanning " + A.name); } catch (e) { toast(e.message, true); } };
   $("#aOpen").onclick = () => showOnPc({artist: A.key});
 }
@@ -509,8 +511,8 @@ function showPic(n) {
   if (!N) {
     $("#gImg").classList.add("hidden"); $("#gFull").classList.add("hidden"); $("#gCount").textContent = "";
     const e = $("#gEmpty"); e.classList.remove("hidden");
-    e.innerHTML = `No pictures for this model yet.<br><br>${S.artist.missing ? `<button class="btn accent" id="gFind">Find missing pictures</button>` : ""}`;
-    const b = $("#gFind"); if (b) b.onclick = () => { closeGallery(); openFinder(); };
+    e.innerHTML = `No pictures for this model yet.<br><br><button class="btn accent" id="gFind">Find missing pictures</button>`;
+    const b = $("#gFind"); if (b) b.onclick = () => { closeGallery(); openFinder(false); };
     return;
   }
   $("#gEmpty").classList.add("hidden"); $("#gImg").classList.remove("hidden"); $("#gFull").classList.remove("hidden");
@@ -565,12 +567,16 @@ $("#pPath").addEventListener("keydown", e => { if (e.key === "Enter") pickerLoad
 $("#pUse").onclick = () => { if (P.path) { closeModal("picker"); startScan(P.path); } };
 
 /* ------------------------------------------------------- picture finder */
-const F = {id: null, rows: [], checked: {}, state: "", timer: null};
-async function openFinder() {
+const F = {id: null, rows: [], checked: {}, state: "", timer: null, rescan: false};
+async function openFinder(rescan) {
   if (!S.artist) return;
+  F.rescan = !!rescan;
+  $("#fTitle").textContent = F.rescan ? "Rescan pictures online" : "Find missing pictures";
   F.id = null; F.rows = []; F.checked = {}; F.state = "";
   $("#fRows").innerHTML = ""; $("#fStat").textContent = ""; $("#fStat").className = "fstat"; $("#fTestMsg").textContent = "";
-  $("#fSub").textContent = `${S.artist.name} · ${S.artist.missing} model(s) without pictures. Paste the artist's shop page below.`;
+  $("#fSub").textContent = F.rescan
+    ? `${S.artist.name} · ${S.artist.designs.length} model(s), including those that already have pictures. Only new pictures are added. Paste the artist's shop page below.`
+    : `${S.artist.name} · ${S.artist.missing} model(s) without pictures. Paste the artist's shop page below.`;
   $("#fKey").value = "";
   try {
     const l = await api("/api/finder/links?key=" + enc(S.key));
@@ -597,7 +603,7 @@ $("#fSearch").onclick = async () => {
   const s = $("#fStat"); s.className = "fstat"; s.textContent = "Starting…";
   try {
     const r = await api("/api/finder/search", {artist: S.key, gumroad: $("#fGum").value.trim(), cults: $("#fCults").value.trim(),
-      nick: $("#fNick").value.trim(), key: $("#fKey").value.trim()});
+      nick: $("#fNick").value.trim(), key: $("#fKey").value.trim(), rescan: F.rescan});
     F.id = r.id; pollFinder();
   } catch (e) { F.state = ""; s.className = "fstat err"; s.textContent = e.message; syncFinderButtons(); }
 };
@@ -618,7 +624,7 @@ function renderFinderRows() {
   $("#fRows").innerHTML = F.rows.map(r => {
     const has = r.product !== null;
     const text = r.result ? r.result : r.status === "queued" ? "Waiting…" : r.status === "downloading" ? "Downloading…" :
-      has ? `→ ${esc(r.title)} · ${esc(r.source)} · ${Math.round(r.score * 100)}% match` : "No match found on the shop page(s)";
+      has ? `→ ${esc(r.title)} · ${esc(r.source)} · ${Math.round(r.score * 100)}% match${r.have ? ` · has ${r.have} picture(s) already` : ""}` : "No match found on the shop page(s)";
     return `<div class="row">${has ? `<input type="checkbox" data-d="${esc(r.design)}" ${F.checked[r.design] ? "checked" : ""} aria-label="Select">` : ""}
       <div class="t"><b>${esc(r.name)}</b><span class="${esc(r.status)}">${r.result ? esc(text) : text}</span></div>
       ${has ? `<a class="btn" href="${esc(r.url)}" target="_blank" rel="noopener">View page</a>`

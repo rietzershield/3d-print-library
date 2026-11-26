@@ -6,6 +6,7 @@ Used by both the desktop app (design_browser.py) and the web server (design_serv
 """
 import base64
 import difflib
+import hashlib
 import io
 import json
 import os
@@ -745,6 +746,19 @@ def download_pictures(product, design, limit=8):
         model_dir = os.path.join(os.path.dirname(os.path.normpath(design["path"])), safe_name(design["name"]))
     folder = os.path.join(model_dir, RENDERS_DIR)
     os.makedirs(folder, exist_ok=True)
+    # pictures the model already has (a rescan must not store the same picture twice)
+    seen, existing = set(), 0
+    for root_dir in {folder, model_dir}:
+        for fn in os.listdir(root_dir):
+            fp = os.path.join(root_dir, fn)
+            if os.path.isfile(fp) and os.path.splitext(fn)[1].lower() in IMG_EXT:
+                try:
+                    with open(fp, "rb") as fh:
+                        seen.add(hashlib.md5(fh.read()).hexdigest())
+                except OSError:
+                    continue
+                if root_dir == folder:
+                    existing += 1
     saved = 0
     for u in urls:
         if saved >= limit:
@@ -758,7 +772,11 @@ def download_pictures(product, design, limit=8):
         e = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}.get(fmt)
         if not e or min(w, h) < 200:
             continue
-        base = "cover" if saved == 0 else f"render_{saved + 1}"
+        digest = hashlib.md5(data).hexdigest()
+        if digest in seen:
+            continue
+        seen.add(digest)
+        base = "cover" if (saved == 0 and existing == 0) else f"render_{existing + saved + 1}"
         with open(_unique(os.path.join(folder, base + e)), "wb") as f:
             f.write(data)
         saved += 1
