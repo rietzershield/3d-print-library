@@ -7,6 +7,8 @@ Browse a folder of 3D-printable designs from many digital artists. Designs are g
 - **Scan** a library folder once; results are saved, so reopening the app is instant. Rescan everything or a single artist.
 - **Artists A-Z** with their picture (a file called `artist icon` in the artist folder), design cards with cover picture, file types and file counts, and search.
 - **Gallery** with every picture of a model (swipe on touch screens).
+- **Recently added** section per artist: models that appeared since the previous scan are listed at the top with a NEW badge until you press *Mark as seen*. The first scan never marks anything as new.
+- **Rescan pictures online** also checks models that already have pictures and only adds new ones.
 - **Find missing pictures** for models without any, using the artist's Gumroad page, Cults3D page or the Cults3D GraphQL API. Downloads go to `<Artist>/<Model>/Renders/`.
 - **Web access**: the same library in Safari/Chrome on an iPad or phone over your home network (PIN protected).
 - Recognised model files: `.stl .3mf .obj .step .stp .gcode .amf .ply .scad .f3d .blend .lys .ctb .chitubox`

@@ -253,6 +253,50 @@ def _finalize(art):
     return art
 
 
+# ------------------------------------------------- "recently added" tracking
+def mark_new(old, new):
+    """Compare a fresh scan with the previous one. Models that were not there before get `added_at`;
+    models that were already known keep their old value. `old` is {key: artist} or None (no baseline ->
+    nothing is flagged, so the very first scan does not mark everything as new)."""
+    if not old:
+        return new
+    now = time.time()
+    for key, art in new.items():
+        before = old.get(key)
+        if before is None:  # a whole new artist folder
+            for d in art["designs"]:
+                d["added_at"] = now
+            continue
+        art["seen_at"] = before.get("seen_at", 0)
+        known = {d["path"]: d for d in before["designs"]}
+        for d in art["designs"]:
+            prev = known.get(d["path"])
+            if prev is None:
+                d["added_at"] = now
+            elif prev.get("added_at"):
+                d["added_at"] = prev["added_at"]
+    return new
+
+
+def mark_new_artist(old_art, new_art):
+    """Same for a single rescanned artist (`old_art` may be None)."""
+    if new_art is not None and old_art is not None:
+        mark_new({"k": old_art}, {"k": new_art})
+    return new_art
+
+
+def is_recent(art, d):
+    return d.get("added_at", 0) > art.get("seen_at", 0)
+
+
+def recent_designs(art):
+    return [d for d in art["designs"] if is_recent(art, d)]
+
+
+def mark_seen(art):
+    art["seen_at"] = time.time()
+
+
 def scan_library(root, progress=None):
     """Return {artist_key: artist_dict}. Same artist name (any case) is merged.
 

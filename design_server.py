@@ -136,6 +136,7 @@ class Library:
         try:
             result = core.scan_library(folder, self._progress)
             with self.lock:
+                core.mark_new(self.artists if folder == self.root else None, result)
                 self.artists, self.root, self.scanned_at = result, folder, time.time()
                 core.save_cache(folder, result)
                 core.save_config(folder=folder)
@@ -161,6 +162,7 @@ class Library:
         try:
             new = core.scan_artist(name, paths, self._progress)
             with self.lock:
+                core.mark_new_artist(self.artists.get(key), new)
                 if new is None:
                     self.artists.pop(key, None)
                 else:
@@ -206,6 +208,7 @@ class Library:
                     continue
                 out.append({"key": key, "name": a["name"], "count": len(shown), "total": len(a["designs"]),
                             "missing": sum(1 for d in a["designs"] if not d.get("images")),
+                            "new": len(core.recent_designs(a)),
                             "avatar": pid(a["avatar"]) if a.get("avatar") else None,
                             "avatar_logo": bool(a.get("avatar_logo"))})
             return {"configured": bool(self.artists or self.root), "root": self.root,
@@ -223,11 +226,26 @@ class Library:
             for d in self.matches(a, q):
                 imgs = [pid(i) for i in d.get("images") or []]
                 designs.append({"id": pid(d["path"]), "name": d["name"], "cover": self._cover(d), "images": imgs,
-                                "files": d.get("files", 1), "types": d.get("types", []), "exists": os.path.exists(d["path"])})
+                                "files": d.get("files", 1), "types": d.get("types", []), "exists": os.path.exists(d["path"]),
+                                "new": core.is_recent(a, d), "added_at": d.get("added_at")})
             return {"key": key, "name": a["name"], "scanned_at": a.get("scanned_at"), "total": len(a["designs"]),
                     "missing": sum(1 for d in a["designs"] if not d.get("images")),
+                    "new": len(core.recent_designs(a)),
                     "avatar": pid(a["avatar"]) if a.get("avatar") else None,
                     "avatar_logo": bool(a.get("avatar_logo")), "designs": designs}
+
+    def mark_seen(self, key):
+        with self.lock:
+            a = self.artists.get(key)
+            if not a:
+                return False
+            core.mark_seen(a)
+            core.save_cache(self.root, self.artists)
+            try:
+                self._cache_mtime = os.path.getmtime(core.CACHE)
+            except OSError:
+                pass
+            return True
 
     def find_design(self, key, design_id):
         a = self.artists.get(key)
@@ -675,6 +693,9 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/rescan-artist":
                 ok, err = LIB.rescan_artist(b.get("key", ""))
                 return self._json({"ok": ok, "error": err}, 200 if ok else 409)
+            if p == "/api/mark-seen":
+                ok = LIB.mark_seen(b.get("key", ""))
+                return self._json({"ok": ok}, 200 if ok else 404)
             if p == "/api/open":
                 path = None
                 if b.get("design"):

@@ -35,7 +35,8 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
 from library_core import (CultsApi, FetchError, cults_api_products, cults_nick, cults_products,
                           download_pictures, get_cults_creds, gumroad_products, keyring_available,
                           load_cache, load_config, match_score, normalize_cults, normalize_gumroad,
-                          save_cache, save_config, save_cults_creds, scan_artist, scan_library, sort_key)
+                          save_cache, save_config, save_cults_creds, scan_artist, scan_library, sort_key,
+                          mark_new, mark_new_artist, recent_designs, mark_seen)
 
 
 # -------------------------------------------------------------------- theme
@@ -744,6 +745,7 @@ class App(tk.Tk):
         if self.scanning:
             return
         self.scanning = True
+        self._prev_scan = self.artists if folder == self.root_dir else None  # baseline for "recently added"
         self.root_dir = folder
         self.btn_choose.state(["disabled"])
         self.btn_rescan.state(["disabled"])
@@ -809,6 +811,8 @@ class App(tk.Tk):
         messagebox.showerror("Scan failed", msg)
 
     def scan_done(self, artists):
+        mark_new(getattr(self, "_prev_scan", None), artists)
+        self._prev_scan = None
         self.artists = artists
         self.scanned_at = time.time()
         save_cache(self.root_dir, artists)
@@ -846,6 +850,7 @@ class App(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     def artist_done(self, key, new):
+        mark_new_artist(self.artists.get(key), new)
         if new is None:  # folder deleted or no designs left
             self.artists.pop(key, None)
         else:
@@ -877,7 +882,8 @@ class App(tk.Tk):
             if not designs:
                 continue
             img = photo(art["avatar"], size, True, initials(art["name"]), art.get("avatar_logo", False))
-            self.tree.insert("", "end", iid=key, image=img, text=f"   {art['name']}   ·  {len(designs)}")
+            self.tree.insert("", "end", iid=key, image=img, text=f"   {art['name']}   ·  {len(designs)}"
+                             + (f"   ●{len(recent_designs(art))} new" if recent_designs(art) else ""))
         if sel and self.tree.exists(sel):
             self.tree.selection_set(sel)
         elif self.tree.get_children():
@@ -939,16 +945,45 @@ class App(tk.Tk):
         self.hdr_btn.pack(side="left")
 
         blank = photo(None, (self.IW, self.IH), False, "")
+        recent = [d for d in recent_designs(art) if d in designs]
+        if recent:
+            self.cards.append(self.make_header("Recently added", f"{len(recent)} new since you last marked them as seen",
+                                               "Mark as seen", lambda k=key: self.mark_seen_artist(k)))
+            for d in recent:
+                self.cards.append(self.make_card(d, blank, new=True))
+            self.cards.append(self.make_header("All designs", str(len(designs))))
         for d in designs:
-            self.cards.append(self.make_card(d, blank))
+            self.cards.append(self.make_card(d, blank, new=bool(recent) and d in recent))
         self.layout_cards()
         self.canvas.yview_moveto(0)
         self.load_images(self._load_token, 0)
 
-    def make_card(self, d, blank):
-        card = tk.Frame(self.grid_frame, bg=CARD, highlightthickness=1, highlightbackground=BORDER, cursor="hand2")
+    def make_header(self, title, sub="", button=None, command=None):
+        f = tk.Frame(self.grid_frame, bg=BG)
+        f.is_header = True
+        tk.Label(f, text=title, bg=BG, fg=TEXT, font=(FONT, 13, "bold")).pack(side="left")
+        tk.Label(f, text=sub, bg=BG, fg=MUTED, font=(FONT, 9)).pack(side="left", padx=(px(12), 0))
+        if button:
+            ttk.Button(f, text=button, style="Ghost.TButton", command=command).pack(side="right")
+        return f
+
+    def mark_seen_artist(self, key):
+        art = self.artists.get(key)
+        if art:
+            mark_seen(art)
+            save_cache(self.root_dir, self.artists)
+            self.refresh_tree()
+            if self.tree.exists(key):
+                self.tree.selection_set(key)
+            self.show_artist(key)
+
+    def make_card(self, d, blank, new=False):
+        card = tk.Frame(self.grid_frame, bg=CARD, highlightthickness=1,
+                        highlightbackground=ACCENT if new else BORDER, cursor="hand2")
         img = tk.Label(card, bg=CARD, image=blank, bd=0)
         img.pack(padx=px(8), pady=(px(8), px(6)))
+        if new:
+            tk.Label(card, text=" NEW ", bg=ACCENT, fg="#ffffff", font=(FONT, 8, "bold")).place(x=px(14), y=px(14))
         name = tk.Label(card, text=d["name"], bg=CARD, fg=TEXT, font=(FONT, 10, "bold"), wraplength=self.IW - px(4),
                         justify="left", anchor="nw", height=2)
         name.pack(fill="x", padx=px(10))
@@ -961,7 +996,7 @@ class App(tk.Tk):
                         font=(FONT, 8))
         meta.pack(side="right")
 
-        card.img_label, card.design, card.bgw = img, d, [card, img, name, row, meta]
+        card.img_label, card.design, card.bgw, card.is_new = img, d, [card, img, name, row, meta], new
         for w in walk(card):
             w.bind("<Enter>", lambda e, c=card: self.hover(c, True), add="+")
             w.bind("<Leave>", lambda e, c=card: self.on_leave(e, c), add="+")
@@ -972,7 +1007,7 @@ class App(tk.Tk):
         color = CARD_HOVER if on else CARD
         for w in card.bgw:
             w.configure(bg=color)
-        card.configure(highlightbackground=ACCENT if on else BORDER)
+        card.configure(highlightbackground=ACCENT if on or getattr(card, "is_new", False) else BORDER)
 
     def on_leave(self, e, card):
         w = self.winfo_containing(e.x_root, e.y_root)
@@ -988,6 +1023,8 @@ class App(tk.Tk):
             return
         size = (self.IW, self.IH)
         for card in self.cards[start:start + 6]:
+            if not hasattr(card, "design"):
+                continue
             d = card.design
             card.img_label.config(image=photo(d["image"], size, False, "" if d["image"] else "No preview"))
         if start + 6 < len(self.cards):
@@ -997,8 +1034,18 @@ class App(tk.Tk):
         width = max(self.canvas.winfo_width() - px(36), 1)
         cell = self.IW + px(18) + px(24)
         cols = max(1, width // cell)
-        for i, card in enumerate(self.cards):
-            card.grid(row=i // cols, column=i % cols, padx=px(12), pady=px(12), sticky="n")
+        row = col = 0
+        for card in self.cards:
+            if getattr(card, "is_header", False):
+                if col:
+                    row, col = row + 1, 0
+                card.grid(row=row, column=0, columnspan=cols, padx=px(12), pady=(px(10), px(2)), sticky="ew")
+                row += 1
+                continue
+            card.grid(row=row, column=col, padx=px(12), pady=px(12), sticky="n")
+            col += 1
+            if col >= cols:
+                row, col = row + 1, 0
 
     def on_resize(self, e):
         self.canvas.itemconfigure(self.win, width=max(e.width - px(18), 1))
