@@ -861,14 +861,61 @@ def find_products(gumroad="", cults="", nick="", key="", status=None):
     return products, errors, api_count
 
 
+def _tok_eq(a, b):
+    """Tokens are the same word, allowing small spelling differences (cammy / cammie, chunli / chun)."""
+    if a == b:
+        return True
+    if len(a) < 4 or len(b) < 4:
+        return False
+    if a.startswith(b) or b.startswith(a):
+        return True
+    return difflib.SequenceMatcher(None, a, b).ratio() >= 0.84
+
+
 def match_products(designs, products, threshold=0.35):
-    """For every design return (design, best_product_or_None, score)."""
+    """For every design return (design, best_product_or_None, score).
+
+    Names are NOT compared as a whole: model folders and shop titles rarely read the same
+    ("Cammy_Sexy_v2" vs "Street Fighter - Cammy Bust STL"). Instead every word is weighted by how
+    distinctive it is for this artist - words that appear in many of the artist's models/products
+    ("street", "fighter", "bust", "statue") count for little, a character name like "Cammy" counts
+    for a lot - and the model's main (most distinctive) word has to be found in the product title."""
+    import math
+    d_tok = [tokens(d["name"]) for d in designs]
+    p_tok = [tokens(p["text"]) for p in products]
+    docs = [set(t) for t in d_tok + p_tok]
+    n = max(len(docs), 1)
+    df = {}
+    for s in docs:
+        for t in s:
+            df[t] = df.get(t, 0) + 1
+
+    def w(t):  # 0.15 (everywhere) .. 1.0 (unique)
+        return 0.15 + 0.85 * math.log((n + 1) / (df.get(t, 1) + 0.5)) / math.log(n + 1)
+
     out = []
-    for d in designs:
+    for d, dt in zip(designs, d_tok):
         best, score = None, 0.0
-        for p in products:
-            sc = match_score(d["name"], p["text"])
-            if sc > score:
-                best, score = p, sc
+        # only words that occur somewhere in the artist's shop count ("sexy", "v2", "sf6" in a folder name
+        # that no product title uses are ignored); the most distinctive of the rest is the main name
+        dset = [t for t in dict.fromkeys(dt) if any(_tok_eq(t, x) for pt in p_tok for x in pt)]
+        if dset:
+            total = sum(w(t) for t in dset)
+            main = max(dset, key=lambda t: (w(t), len(t)))
+            # a word found in most of the shop's titles ("street fighter") is a series name, not the character
+            in_prods = sum(1 for pt in p_tok if any(_tok_eq(main, x) for x in pt))
+            main_ok = len(products) < 4 or in_prods <= 0.5 * len(products)
+            for p, pt in zip(products, p_tok):
+                pset = list(dict.fromkeys(pt))
+                if not pset:
+                    continue
+                hit = sum(w(t) for t in dset if any(_tok_eq(t, x) for x in pset))
+                main_hit = main_ok and any(_tok_eq(main, x) for x in pset)
+                p_total = sum(w(x) for x in pset)
+                sc = 0.5 * (hit / total) + 0.3 * (1.0 if main_hit else 0.0) + 0.2 * min(1.0, hit / p_total)
+                if not main_hit:
+                    sc = min(sc, 0.34)  # without the character / main name there is no match
+                if sc > score:
+                    best, score = p, sc
         out.append((d, best if score >= threshold else None, score))
     return out

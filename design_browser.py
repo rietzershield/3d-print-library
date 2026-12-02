@@ -34,7 +34,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
 
 from library_core import (CultsApi, FetchError, cults_api_products, cults_nick, cults_products,
                           download_pictures, get_cults_creds, gumroad_products, keyring_available,
-                          load_cache, load_config, match_score, normalize_cults, normalize_gumroad,
+                          load_cache, load_config, match_products, normalize_cults, normalize_gumroad,
                           save_cache, save_config, save_cults_creds, scan_artist, scan_library, sort_key,
                           mark_new, mark_new_artist, recent_designs, mark_seen)
 
@@ -483,14 +483,7 @@ class ImageFinder(tk.Toplevel):
                     products += cults_products(normalize_cults(c), lambda n: self._ui(self.say, f"Reading Cults3D page {n}…"))
                 except FetchError as e:
                     errors.append(f"Cults3D: {e}")
-        results = []
-        for d in self.missing:
-            best, score = None, 0.0
-            for p in products:
-                sc = match_score(d["name"], p["text"])
-                if sc > score:
-                    best, score = p, sc
-            results.append((d, best if score >= 0.35 else None, score))
+        results = match_products(self.missing, products)
         self._ui(self._show_results, results, len(products), errors)
 
     def _show_results(self, results, n_products, errors):
