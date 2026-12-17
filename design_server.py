@@ -207,7 +207,7 @@ class Library:
                 if not shown:
                     continue
                 out.append({"key": key, "name": a["name"], "count": len(shown), "total": len(a["designs"]),
-                            "missing": sum(1 for d in a["designs"] if not d.get("images")),
+                            "missing": sum(1 for d in a["designs"] if core.needs_pictures(d)),
                             "new": len(core.recent_designs(a)),
                             "avatar": pid(a["avatar"]) if a.get("avatar") else None,
                             "avatar_logo": bool(a.get("avatar_logo"))})
@@ -229,7 +229,7 @@ class Library:
                                 "files": d.get("files", 1), "types": d.get("types", []), "exists": os.path.exists(d["path"]),
                                 "new": core.is_recent(a, d), "added_at": d.get("added_at")})
             return {"key": key, "name": a["name"], "scanned_at": a.get("scanned_at"), "total": len(a["designs"]),
-                    "missing": sum(1 for d in a["designs"] if not d.get("images")),
+                    "missing": sum(1 for d in a["designs"] if core.needs_pictures(d)),
                     "new": len(core.recent_designs(a)),
                     "avatar": pid(a["avatar"]) if a.get("avatar") else None,
                     "avatar_logo": bool(a.get("avatar_logo")), "designs": designs}
@@ -419,13 +419,14 @@ def finder_public(job):
                 "saved": job.get("saved", 0), "rows": [dict(r) for r in job["rows"]]}
 
 
-def finder_start(key, gumroad, cults, nick, api_key, rescan=False):
+def finder_start(key, gumroad, cults, nick, api_key):
     art = LIB.artists.get(key)
     if not art:
         return None, "Unknown artist."
-    missing = list(art["designs"]) if rescan else [d for d in art["designs"] if not d.get("images")]
+    # online search only for models whose folder has no image files at all
+    missing = [d for d in art["designs"] if core.needs_pictures(d)]
     if not missing:
-        return None, "Every model of this artist already has pictures." if not rescan else "This artist has no models."
+        return None, "Every model of this artist already has pictures."
     nick, api_key = resolve_creds(nick, api_key)
     core.save_cults_creds(nick, api_key)
     cfg = core.load_config()
@@ -451,7 +452,7 @@ def finder_start(key, gumroad, cults, nick, api_key, rescan=False):
                 rows.append({"design": pid(d["path"]), "name": d["name"], "product": idx, "score": round(score, 2),
                              "title": prod["title"] if prod else "", "source": prod["source"] if prod else "",
                              "url": prod["url"] if prod else "", "checked": bool(prod) and score >= 0.55,
-                             "have": len(d.get("images") or []), "status": "", "result": ""})
+                             "status": "", "result": ""})
             with FINDER_LOCK:
                 job.update(products=products, errors=errors, api_count=api_count, rows=rows, state="ready")
             msg = f"Found {len(products)} product(s) on the shop page(s)" + (f" ({api_count} via the Cults3D API)" if api_count else "")
@@ -721,8 +722,7 @@ class Handler(BaseHTTPRequestHandler):
                 g, c = (b.get("gumroad") or "").strip(), (b.get("cults") or "").strip()
                 if not (g or c):
                     return self._err(400, "Paste the artist's Gumroad and/or Cults3D page link first.")
-                jid, err = finder_start(b.get("artist", ""), g, c, b.get("nick"), b.get("key"),
-                                       bool(b.get("rescan")))
+                jid, err = finder_start(b.get("artist", ""), g, c, b.get("nick"), b.get("key"))
                 return self._json({"id": jid}) if jid else self._err(400, err)
             if p == "/api/finder/download":
                 ok, err = finder_download(b.get("job", ""), b.get("picks") or [])

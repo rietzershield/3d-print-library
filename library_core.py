@@ -133,6 +133,29 @@ def _images_in(folder):
     return sorted(out, key=lambda p: (p.count(os.sep), p.lower()))
 
 
+def needs_pictures(d):
+    """True only when the model has no image files at all (checked on disk, not just in the saved scan):
+    none in its folder or sub-folders (incl. Renders) and none that were attached to it."""
+    if d.get("images"):
+        if any(os.path.exists(p) for p in d["images"]):
+            return False
+    path = d["path"]
+    if os.path.isdir(path):
+        return not _images_in(path)
+    # loose model file: pictures live in <Artist>/<Model>/Renders/ or next to the file with a matching name
+    folder = os.path.join(os.path.dirname(os.path.normpath(path)), safe_name(d["name"]))
+    if os.path.isdir(folder) and _images_in(folder):
+        return False
+    stem = os.path.splitext(os.path.basename(path))[0].lower()
+    try:
+        for f in os.listdir(os.path.dirname(os.path.normpath(path))):
+            if ext(f) in IMG_EXT and _same_model(os.path.splitext(f)[0].lower(), stem):
+                return False
+    except OSError:
+        pass
+    return True
+
+
 def _attach_renders(art, renders_dir):
     """Add pictures from <Artist>/Renders/<Model name>/ (or loose files there) to the matching designs."""
     subs = {}
