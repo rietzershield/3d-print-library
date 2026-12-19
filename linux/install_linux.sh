@@ -32,7 +32,7 @@ if [ "$MODE" = "none" ]; then
   exit 0
 fi
 [ -n "$LIB_DIR" ] || { echo "Give the library folder:  $0 /path/to/library [--user]"; exit 1; }
-[ -d "$LIB_DIR" ] || { echo "Folder not found: $LIB_DIR"; exit 1; }
+[ -d "$LIB_DIR" ] || { echo "Folder not found: $LIB_DIR"; echo "Use the real path of the folder that holds your artist folders (/srv/3d-library was only an example)."; echo "Not sure of the path? In the folder run: pwd"; exit 1; }
 LIB_DIR="$(cd "$LIB_DIR" && pwd)"
 
 ARGS="--folder '$LIB_DIR' --port $PORT"
