@@ -8,7 +8,7 @@ Browse a folder of 3D-printable designs from many digital artists. Designs are g
 - **Artists A-Z** with their picture (a file called `artist icon` in the artist folder), design cards with cover picture, file types and file counts, and search.
 - **Gallery** with every picture of a model (swipe on touch screens).
 - **Recently added** section per artist: models that appeared since the previous scan are listed at the top with a NEW badge until you press *Mark as seen*. The first scan never marks anything as new.
-- **Find missing pictures** online only for models whose folder contains no image files at all, using the artist's Gumroad page, Cults3D page or the Cults3D GraphQL API. Downloads go to `<Artist>/<Model>/Renders/`.
+- **Find missing pictures** online only for models whose folder contains no image files at all, using the artist's own website (any shop or portfolio page, Gumroad pages also work), their Cults3D page or the Cults3D GraphQL API. Downloads go to `<Artist>/<Model>/Renders/`.
 - **Web access**: the same library in Safari/Chrome on an iPad or phone over your home network (PIN protected).
 - Recognised model files: `.stl .3mf .obj .step .stp .gcode .amf .ply .scad .f3d .blend .lys .ctb .chitubox`
 
@@ -65,6 +65,14 @@ pyinstaller --onefile --name DesignServer --icon app_icon.ico --add-data "web_ui
 ## Notes
 
 Pictures downloaded from artists' shop pages belong to those artists; use them for your own library only. The web server is meant for a trusted home network. For access away from home, use a VPN such as Tailscale rather than exposing the port to the internet.
+
+### Website search
+
+Paste any page that lists the artist's models (their shop, store or portfolio page). The app reads Shopify and WooCommerce shops
+through their product feeds, other sites through schema.org product data or by following the product links on the page (including
+"next page" links, and the site map if the page itself shows nothing). Models are matched to products by their main (character)
+name, and pictures come from the product page's own gallery (not from "related products"). Sites that block automatic access or
+build their pages only with JavaScript may not work - the finder then tells you so.
 
 ## Hosting the web part on a Linux machine
 

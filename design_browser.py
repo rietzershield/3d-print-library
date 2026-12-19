@@ -33,8 +33,8 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
 
 from library_core import (CultsApi, FetchError, cults_api_products, cults_nick, cults_products,
-                          download_pictures, get_cults_creds, gumroad_products, keyring_available,
-                          load_cache, load_config, match_products, needs_pictures, normalize_cults, normalize_gumroad,
+                          download_pictures, get_cults_creds, website_products, keyring_available,
+                          load_cache, load_config, match_products, needs_pictures, normalize_cults,
                           save_cache, save_config, save_cults_creds, scan_artist, scan_library, sort_key,
                           mark_new, mark_new_artist, recent_designs, mark_seen)
 
@@ -315,7 +315,7 @@ class Gallery(tk.Toplevel):
 
 
 class ImageFinder(tk.Toplevel):
-    """Finds pictures for an artist's models that have none, via their Gumroad / Cults3D page."""
+    """Finds pictures for an artist's models that have none, via their website / Cults3D page."""
 
     def __init__(self, app, key):
         super().__init__(app)
@@ -341,8 +341,8 @@ class ImageFinder(tk.Toplevel):
         links = load_config().get("links", {}).get(key, {})
         form = tk.Frame(self, bg=BG)
         form.pack(fill="x", padx=px(20), pady=px(14))
-        self.gum, self.cults = tk.StringVar(value=links.get("gumroad", "")), tk.StringVar(value=links.get("cults", ""))
-        for r, (label, var, hint) in enumerate((("Gumroad", self.gum, "https://artistname.gumroad.com"),
+        self.gum, self.cults = tk.StringVar(value=links.get("website") or links.get("gumroad", "")), tk.StringVar(value=links.get("cults", ""))
+        for r, (label, var, hint) in enumerate((("Website", self.gum, "https://www.artist-shop.com/shop  (any shop or portfolio page)"),
                                                ("Cults3D", self.cults, "https://cults3d.com/en/users/ArtistName"))):
             tk.Label(form, text=label, bg=BG, fg=TEXT, font=(FONT, 10, "bold"), width=9, anchor="w").grid(
                 row=r, column=0, pady=px(4))
@@ -436,10 +436,10 @@ class ImageFinder(tk.Toplevel):
             return
         g, c = self.gum.get().strip(), self.cults.get().strip()
         if not (g or c):
-            self.say("Paste the artist's Gumroad and/or Cults3D page link first.")
+            self.say("Paste the artist's website and/or Cults3D page link first.")
             return
         cfg = load_config()
-        cfg.setdefault("links", {})[self.key] = {"gumroad": g, "cults": c}
+        cfg.setdefault("links", {})[self.key] = {"website": g, "cults": c}
         save_config(links=cfg["links"])
         save_cults_creds(self.api_nick.get().strip(), self.api_key.get().strip())
         self.busy = True
@@ -454,11 +454,11 @@ class ImageFinder(tk.Toplevel):
         products, errors = [], []
         self.api_count = 0
         if g:
-            self._ui(self.say, "Reading the Gumroad page…")
+            self._ui(self.say, "Reading the website…")
             try:
-                products += gumroad_products(normalize_gumroad(g))
+                products += website_products(g, lambda n: self._ui(self.say, f"Reading the website, page {n}…" if n else "Reading the site map…"))
             except FetchError as e:
-                errors.append(f"Gumroad: {e}")
+                errors.append(f"Website: {e}")
         if c:
             got_api = False
             nick, key, artist_nick = self.api_nick.get().strip(), self.api_key.get().strip(), cults_nick(c)

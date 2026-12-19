@@ -298,7 +298,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--te
     <button class="btn icon" data-close="finder" aria-label="Close">✕</button></div>
   <div class="sh-body">
     <div class="form">
-      <label for="fGum">Gumroad</label><input type="url" id="fGum" placeholder="https://artistname.gumroad.com" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label for="fGum">Website</label><input type="url" id="fGum" placeholder="https://www.artist-shop.com/shop  (any shop or portfolio page)" autocapitalize="off" autocorrect="off" spellcheck="false">
       <label for="fCults">Cults3D</label><input type="url" id="fCults" placeholder="https://cults3d.com/en/users/ArtistName" autocapitalize="off" autocorrect="off" spellcheck="false">
     </div>
     <div class="apibox">
@@ -593,7 +593,7 @@ async function openFinder() {
   $("#fKey").value = "";
   try {
     const l = await api("/api/finder/links?key=" + enc(S.key));
-    $("#fGum").value = l.gumroad; $("#fCults").value = l.cults; $("#fNick").value = l.nick;
+    $("#fGum").value = l.website; $("#fCults").value = l.cults; $("#fNick").value = l.nick;
     $("#fKey").placeholder = l.has_key ? "API key (saved - leave empty to use it)" : "API key";
   } catch (e) {}
   syncFinderButtons(); openModal("finder");
@@ -615,7 +615,7 @@ $("#fSearch").onclick = async () => {
   F.state = "searching"; F.rows = []; F.checked = {}; $("#fRows").innerHTML = ""; syncFinderButtons();
   const s = $("#fStat"); s.className = "fstat"; s.textContent = "Starting…";
   try {
-    const r = await api("/api/finder/search", {artist: S.key, gumroad: $("#fGum").value.trim(), cults: $("#fCults").value.trim(),
+    const r = await api("/api/finder/search", {artist: S.key, website: $("#fGum").value.trim(), cults: $("#fCults").value.trim(),
       nick: $("#fNick").value.trim(), key: $("#fKey").value.trim()});
     F.id = r.id; pollFinder();
   } catch (e) { F.state = ""; s.className = "fstat err"; s.textContent = e.message; syncFinderButtons(); }

@@ -1,6 +1,6 @@
 """
 library_core.py - shared logic (no windows): scanning, saved results, sorting,
-online picture finder (Gumroad / Cults3D incl. the Cults3D GraphQL API).
+online picture finder (any website / Gumroad / Cults3D incl. the Cults3D GraphQL API).
 
 Used by both the desktop app (design_browser.py) and the web server (design_server.py).
 """
@@ -426,31 +426,53 @@ class _Page(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.links, self.imgs, self.props, self.metas, self._a = [], [], [], {}, None
+        self.ld, self._ld = [], False      # JSON-LD blocks (schema.org Product / ItemList)
+        self.free_imgs = []                # <img> that are not part of a link to another page (not "related products")
+        self.card_links = []               # (href, text, has_image)
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if a.get("data-react-props"):
             self.props.append(a["data-react-props"])
+        if tag == "script" and "ld+json" in (a.get("type") or ""):
+            self._ld = True
+            self.ld.append("")
         if tag == "a" and a.get("href"):
-            self._a = {"href": a["href"], "text": [a.get("title") or "", a.get("aria-label") or ""]}
+            self._a = {"href": a["href"], "text": [a.get("title") or "", a.get("aria-label") or ""], "img": False}
+            if re.search(r"\.(jpe?g|png|webp)(\?|$)", a["href"], re.I):  # thumbnail linking to the full picture
+                self.free_imgs.append(a["href"])
         elif tag == "meta":
             key = a.get("property") or a.get("name")
             if key and a.get("content"):
                 self.metas.setdefault(key, []).append(a["content"])
         elif tag == "img":
-            for k in ("src", "data-src", "data-original"):
+            got = []
+            for k in ("src", "data-src", "data-original", "data-lazy-src"):
                 if a.get(k):
-                    self.imgs.append(a[k])
-            if a.get("srcset"):
-                self.imgs.append(a["srcset"].split(",")[-1].strip().split(" ")[0])
+                    got.append(a[k])
+            if a.get("srcset") or a.get("data-srcset"):
+                got.append((a.get("srcset") or a.get("data-srcset")).split(",")[-1].strip().split(" ")[0])
+            self.imgs += got
+            if self._a is None:
+                self.free_imgs += got
+            else:
+                self._a["img"] = True
+                if a.get("alt"):
+                    self._a["text"].append(a["alt"])
 
     def handle_data(self, data):
-        if self._a is not None and data.strip():
+        if self._ld:
+            self.ld[-1] += data
+        elif self._a is not None and data.strip():
             self._a["text"].append(data.strip())
 
     def handle_endtag(self, tag):
+        if tag == "script":
+            self._ld = False
         if tag == "a" and self._a:
-            self.links.append((self._a["href"], " ".join(t for t in self._a["text"] if t)))
+            text = " ".join(t for t in self._a["text"] if t)
+            self.links.append((self._a["href"], text))
+            self.card_links.append((self._a["href"], text, self._a["img"]))
             self._a = None
 
 
@@ -492,6 +514,15 @@ def normalize_gumroad(url):
     return f"{u.scheme}://{u.netloc}{u.path}".rstrip("/") or url
 
 
+def normalize_website(url):
+    url = url.strip()
+    if not re.match(r"^https?://", url):
+        url = "https://" + url
+    if urllib.parse.urlparse(url).netloc.lower() in ("gumroad.com", "www.gumroad.com"):
+        return normalize_gumroad(url)
+    return url
+
+
 def normalize_cults(url):
     url = url.strip()
     if not re.match(r"^https?://", url):
@@ -526,6 +557,192 @@ def gumroad_products(url):
                 if link:
                     found[link] = f"{d['name']} {found.get(link, '')}".strip()
     return [{"url": u, "text": t or u, "title": (t or u)[:80], "source": "Gumroad"} for u, t in found.items()]
+
+
+# ------------------------------------------------------------- any website (shop, portfolio, store page)
+PRODUCT_HINT = re.compile(r"/(products?|items?|shop|store|stores|models?|3d-models?|designs?|prints?|miniatures?|"
+                          r"busts?|statues?|figures?|download|downloads|projects?|posts?|l|p|listing|listings)/", re.I)
+NOT_PRODUCT = re.compile(r"/(cart|checkout|login|signin|sign-in|register|account|my-account|wishlist|search|tag|tags|"
+                         r"category|categories|blog|about|contact|faq|terms|privacy|policy|policies|feed|wp-json|"
+                         r"wp-admin|cdn-cgi)(/|$|\?)", re.I)
+PRICE = re.compile(r"(?:[$€£]\s?\d[\d.,]*|\d[\d.,]*\s?(?:usd|eur|gbp)|\b(?:sale|sold out|add to cart|buy now|new|from)\b)", re.I)
+_BAD_IMG = ("logo", "icon", "avatar", "sprite", "flag", "badge", "favicon", "placeholder", "spinner", "payment",
+            "emoji", "gravatar", "pixel", "blank")
+
+
+def _clean_title(text, link):
+    t = re.sub(r"\s+", " ", PRICE.sub(" ", text or "")).strip(" -–|·•")
+    if len(t) < 3:
+        slug = urllib.parse.unquote(urllib.parse.urlparse(link).path.rstrip("/").rsplit("/", 1)[-1])
+        t = re.sub(r"[-_+]+", " ", re.sub(r"\.\w{2,4}$", "", slug)).strip().title()
+    return t[:120]
+
+
+def _same_site(a, b):
+    ha, hb = urllib.parse.urlparse(a).netloc.lower(), urllib.parse.urlparse(b).netloc.lower()
+    strip = lambda h: h[4:] if h.startswith("www.") else h  # noqa: E731
+    return strip(ha) == strip(hb)
+
+
+def _ld_products(page, base):
+    """Products announced in schema.org JSON-LD: [(url, name, [images])]."""
+    out = []
+    for raw in page.ld:
+        try:
+            data = json.loads(raw)
+        except Exception:
+            continue
+        for d in _walk_json(data):
+            if not isinstance(d, dict):
+                continue
+            kind = d.get("@type")
+            kinds = kind if isinstance(kind, list) else [kind]
+            if "Product" in kinds or "CreativeWork" in kinds or "3DModel" in kinds:
+                img = d.get("image")
+                if isinstance(img, (str, dict)):
+                    img = [img]
+                imgs = [i if isinstance(i, str) else (i or {}).get("url") for i in (img or [])]
+                url = d.get("url")
+                if not url and isinstance(d.get("offers"), dict):
+                    url = d["offers"].get("url")
+                out.append((urllib.parse.urljoin(base, url) if url else None, d.get("name") or "",
+                            [urllib.parse.urljoin(base, i) for i in imgs if isinstance(i, str)]))
+    return out
+
+
+def _shopify_products(origin, on_page=None):
+    found = []
+    for n in range(1, 9):
+        if on_page:
+            on_page(n)
+        try:
+            data = json.loads(http_text(f"{origin}/products.json?limit=250&page={n}"))
+        except Exception:
+            break
+        items = data.get("products") if isinstance(data, dict) else None
+        if not items:
+            break
+        for p in items:
+            title = p.get("title") or ""
+            imgs = [i.get("src") for i in p.get("images", []) if i.get("src")]
+            found.append({"url": f"{origin}/products/{p.get('handle', '')}", "text": f"{title} {p.get('handle', '').replace('-', ' ')}",
+                          "title": title[:80], "source": "Website", "images": imgs})
+        if len(items) < 250:
+            break
+    return found
+
+
+def _woo_products(origin, on_page=None):
+    found = []
+    for n in range(1, 9):
+        if on_page:
+            on_page(n)
+        try:
+            items = json.loads(http_text(f"{origin}/wp-json/wc/store/v1/products?per_page=100&page={n}"))
+        except Exception:
+            break
+        if not isinstance(items, list) or not items:
+            break
+        for p in items:
+            title = re.sub(r"<[^>]+>", "", p.get("name") or "")
+            found.append({"url": p.get("permalink") or origin, "text": title, "title": title[:80], "source": "Website",
+                          "images": [i.get("src") for i in p.get("images", []) if i.get("src")]})
+        if len(items) < 100:
+            break
+    return found
+
+
+def _sitemap_urls(origin, limit=600):
+    urls, todo = [], [origin + "/sitemap.xml"]
+    seen = set()
+    while todo and len(urls) < limit and len(seen) < 6:
+        sm = todo.pop(0)
+        if sm in seen:
+            continue
+        seen.add(sm)
+        try:
+            xml = http_text(sm)
+        except FetchError:
+            continue
+        locs = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", xml)
+        if "<sitemapindex" in xml:
+            todo += sorted(locs, key=lambda u: 0 if re.search(r"product|shop|store|model|design", u, re.I) else 1)
+        else:
+            urls += locs
+    return urls[:limit]
+
+
+def website_products(url, on_page=None, max_pages=6):
+    """Products of any shop / portfolio website. Shopify and WooCommerce shops are read through their product feeds,
+    other sites by reading the listing page(s): schema.org data first, then links that look like product pages."""
+    url = normalize_website(url)
+    u = urllib.parse.urlparse(url)
+    origin = f"{u.scheme}://{u.netloc}"
+    if u.netloc.lower().endswith("gumroad.com"):
+        return gumroad_products(url)
+    for feed in (_shopify_products, _woo_products):
+        got = feed(origin, on_page)
+        if got:
+            return got
+    found, queue, seen_pages = {}, [url], set()
+    while queue and len(seen_pages) < max_pages:
+        page_url = queue.pop(0)
+        if page_url in seen_pages:
+            continue
+        seen_pages.add(page_url)
+        if on_page:
+            on_page(len(seen_pages))
+        page = parse_page(http_text(page_url))
+        for link, name, imgs in _ld_products(page, page_url):
+            if link and _same_site(link, url):
+                found.setdefault(link, {"text": name, "images": imgs})
+        for href, text, has_img in page.card_links:
+            link = urllib.parse.urljoin(page_url, href.split("#")[0])
+            lu = urllib.parse.urlparse(link)
+            if lu.scheme not in ("http", "https") or not _same_site(link, url):
+                continue
+            path = lu.path or "/"
+            if re.search(r"[?&]page=\d+|/page/\d+", link) and len(seen_pages) + len(queue) < max_pages and link not in seen_pages:
+                queue.append(link)
+                continue
+            if path.strip("/") == "" or path == u.path or NOT_PRODUCT.search(path + "/") or re.search(r"\.(jpe?g|png|webp|pdf|zip)$", path, re.I):
+                continue
+            depth = len([s for s in path.split("/") if s])
+            if PRODUCT_HINT.search(path) or (has_img and depth >= 1 and len(text) > 2):
+                link = f"{lu.scheme}://{lu.netloc}{lu.path}"
+                if len(text) > len(found.get(link, {}).get("text", "")):
+                    found[link] = {"text": text, "images": found.get(link, {}).get("images", [])}
+    if not found:  # nothing on the page itself (JavaScript shop?) - try the sitemap
+        if on_page:
+            on_page(0)
+        for link in _sitemap_urls(origin):
+            lu = urllib.parse.urlparse(link)
+            if _same_site(link, url) and PRODUCT_HINT.search(lu.path) and not NOT_PRODUCT.search(lu.path + "/"):
+                found.setdefault(link, {"text": "", "images": []})
+    out = []
+    for link, v in found.items():
+        title = _clean_title(v["text"], link)
+        slug = urllib.parse.unquote(urllib.parse.urlparse(link).path.rstrip("/").rsplit("/", 1)[-1]).replace("-", " ").replace("_", " ")
+        d = {"url": link, "text": f"{title} {slug}", "title": title[:80], "source": "Website"}
+        if v["images"]:
+            d["images"] = v["images"]
+        out.append(d)
+    return out
+
+
+def website_images(html, base):
+    """Picture links on a product page: structured data / og:image first, page images only when those are missing."""
+    page = parse_page(html)
+    urls = [i for _u, _n, imgs in _ld_products(page, base) for i in imgs]
+    urls += [urllib.parse.urljoin(base, i) for k in ("og:image", "og:image:secure_url", "twitter:image") for i in page.metas.get(k, [])]
+    if len(_dedupe(urls)) < 2:
+        urls += [urllib.parse.urljoin(base, i) for i in page.free_imgs]
+    good = []
+    for u in urls:
+        low = u.lower().split("?")[0]
+        if u.startswith("http") and re.search(r"\.(jpe?g|png|webp)$", low) and not any(b in low for b in _BAD_IMG):
+            good.append(u)
+    return _dedupe(good, key=lambda u: re.sub(r"_\d+x\d*|-\d+x\d+", "", u.split("?")[0].rsplit("/", 1)[-1]))[:20]
 
 
 CULTS_MODEL = re.compile(r"/(?:[a-z]{2}/)?3d-model/([^/?#]+)/([^/?#]+)")
@@ -816,7 +1033,12 @@ def download_pictures(product, design, limit=8):
         urls = product["images"]
     else:
         html = http_text(product["url"])
-        urls = gumroad_images(html) if product["source"] == "Gumroad" else cults_images(html)
+        if product["source"] == "Gumroad":
+            urls = gumroad_images(html)
+        elif product["source"] == "Cults3D":
+            urls = cults_images(html)
+        else:
+            urls = website_images(html, product["url"])
     # <Artist>/<Model name>/Renders/  (a loose model file gets a folder of its name next to it)
     if os.path.isdir(design["path"]):
         model_dir = design["path"]
@@ -862,16 +1084,16 @@ def download_pictures(product, design, limit=8):
 
 
 # ---------------------------------------------- finder: search + match (shared)
-def find_products(gumroad="", cults="", nick="", key="", status=None):
-    """Read the artist's shop pages. Returns (products, errors, number_found_via_cults_api)."""
+def find_products(website="", cults="", nick="", key="", status=None):
+    """Read the artist's website / shop pages. Returns (products, errors, number_found_via_cults_api)."""
     say = status or (lambda *_: None)
     products, errors, api_count = [], [], 0
-    if gumroad:
-        say("Reading the Gumroad page…")
+    if website:
+        say("Reading the website…")
         try:
-            products += gumroad_products(normalize_gumroad(gumroad))
+            products += website_products(website, lambda n: say(f"Reading the website, page {n}…" if n else "Reading the site map…"))
         except FetchError as e:
-            errors.append(f"Gumroad: {e}")
+            errors.append(f"Website: {e}")
     if cults:
         got_api = False
         artist_nick = cults_nick(cults)

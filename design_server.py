@@ -9,7 +9,7 @@ Run on the PC that holds the library:
 
 Everything the desktop app can do is available in the browser: scan the library, rescan a
 single artist, browse artists and designs, see every picture of a model, find missing
-pictures on Gumroad / Cults3D (incl. the Cults3D API) and save them into <Model>/Renders/.
+pictures on a website / Gumroad / Cults3D (incl. the Cults3D API) and save them into <Model>/Renders/.
 The web server and the desktop app share the same saved results, so a scan done in one
 shows up in the other.
 """
@@ -421,7 +421,7 @@ def finder_public(job):
                 "saved": job.get("saved", 0), "rows": [dict(r) for r in job["rows"]]}
 
 
-def finder_start(key, gumroad, cults, nick, api_key):
+def finder_start(key, website, cults, nick, api_key):
     art = LIB.artists.get(key)
     if not art:
         return None, "Unknown artist."
@@ -433,7 +433,7 @@ def finder_start(key, gumroad, cults, nick, api_key):
     core.save_cults_creds(nick, api_key)
     cfg = core.load_config()
     links = cfg.get("links", {})
-    links[key] = {"gumroad": gumroad, "cults": cults}
+    links[key] = {"website": website, "cults": cults}
     core.save_config(links=links)
     job = {"id": secrets.token_hex(6), "artist": key, "state": "searching", "status": "Starting…", "errors": [],
            "api_count": 0, "products": [], "rows": [], "created": time.time()}
@@ -447,7 +447,7 @@ def finder_start(key, gumroad, cults, nick, api_key):
 
     def work():
         try:
-            products, errors, api_count = core.find_products(gumroad, cults, nick, api_key, say)
+            products, errors, api_count = core.find_products(website, cults, nick, api_key, say)
             rows = []
             for d, prod, score in core.match_products(missing, products):
                 idx = products.index(prod) if prod else None
@@ -654,7 +654,7 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/finder/links":
                 nick, key = core.get_cults_creds()
                 links = core.load_config().get("links", {}).get(q.get("key", ""), {})
-                return self._json({"gumroad": links.get("gumroad", ""), "cults": links.get("cults", ""), "nick": nick,
+                return self._json({"website": links.get("website") or links.get("gumroad", ""), "cults": links.get("cults", ""), "nick": nick,
                                    "has_key": bool(key), "keyring": core.keyring_available()})
             if p == "/api/finder/job":
                 j = FINDERS.get(q.get("id", ""))
@@ -731,9 +731,9 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:  # noqa: BLE001
                     return self._json({"ok": False, "error": str(e)})
             if p == "/api/finder/search":
-                g, c = (b.get("gumroad") or "").strip(), (b.get("cults") or "").strip()
+                g, c = (b.get("website") or b.get("gumroad") or "").strip(), (b.get("cults") or "").strip()
                 if not (g or c):
-                    return self._err(400, "Paste the artist's Gumroad and/or Cults3D page link first.")
+                    return self._err(400, "Paste the artist's website and/or Cults3D page link first.")
                 jid, err = finder_start(b.get("artist", ""), g, c, b.get("nick"), b.get("key"))
                 return self._json({"id": jid}) if jid else self._err(400, err)
             if p == "/api/finder/download":
