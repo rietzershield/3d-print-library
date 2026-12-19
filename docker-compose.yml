@@ -1,0 +1,15 @@
+services:
+  3d-print-library:
+    build: .
+    container_name: 3d-print-library
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    environment:
+      LIBRARY_PIN: "change-me"        # the PIN you log in with from the browser
+    volumes:
+      - /path/to/your/3d/library:/library   # your artist folders (needs write access for downloaded pictures)
+      - 3dlib-data:/data                    # settings, scan results, thumbnails
+    # user: "1000:1000"   # run as the owner of the library folder (see: id -u; id -g)
+volumes:
+  3dlib-data:

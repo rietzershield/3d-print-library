@@ -22,6 +22,7 @@ import mimetypes
 import os
 import secrets
 import socket
+import signal
 import subprocess
 import sys
 import threading
@@ -36,7 +37,8 @@ import library_core as core
 
 VERSION = "1.0"
 BASE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-THUMB_DIR = os.path.join(os.path.expanduser("~"), ".design_browser_thumbs")
+THUMB_DIR = os.path.join(core.DATA_DIR, ".design_browser_thumbs")
+HTTPS_COOKIE = False  # set by --secure-cookie (when a reverse proxy serves the site over HTTPS)
 COOKIE = "dbtoken"
 THUMB_SIZES = (96, 192, 360, 480, 720, 1200)
 FULL_MAX = 2400
@@ -211,7 +213,7 @@ class Library:
                             "new": len(core.recent_designs(a)),
                             "avatar": pid(a["avatar"]) if a.get("avatar") else None,
                             "avatar_logo": bool(a.get("avatar_logo"))})
-            return {"configured": bool(self.artists or self.root), "root": self.root,
+            return {"configured": bool(self.artists or self.root), "root": self.root, "can_open": can_open_on_pc(),
                     "root_exists": bool(self.root and os.path.isdir(self.root)),
                     "scanned_at": self.scanned_at, "has_scan": bool(self.artists), "total_artists": len(self.artists),
                     "total_designs": sum(len(a["designs"]) for a in self.artists.values()),
@@ -541,7 +543,16 @@ def browse(path):
     return {"path": path, "parent": parent if parent != path else "", "dirs": dirs}
 
 
+def can_open_on_pc():
+    """'Show on PC' only makes sense where this machine has a screen (not on a headless Linux server)."""
+    if sys.platform.startswith("win") or sys.platform == "darwin":
+        return True
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
 def open_on_pc(path):
+    if not can_open_on_pc():
+        return False, "This server has no screen, so folders cannot be opened here."
     if not os.path.exists(path):
         return False, "That folder no longer exists - rescan the artist."
     try:
@@ -681,7 +692,8 @@ class Handler(BaseHTTPRequestHandler):
                 token, err = AUTH.login(b.get("pin"))
                 if err:
                     return self._err(429 if "Too many" in err else 403, err)
-                cookie = f"{COOKIE}={token}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax"
+                secure = HTTPS_COOKIE or self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+                cookie = f"{COOKIE}={token}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax" + ("; Secure" if secure else "")
                 return self._json({"ok": True}, extra={"Set-Cookie": cookie})
             if not self._authed():
                 return self._err(401, "login")
@@ -758,14 +770,22 @@ def lan_ip():
 
 
 def main():
-    global AUTH
+    global AUTH, HTTPS_COOKIE
+    env = os.environ.get
     ap = argparse.ArgumentParser(description="3D Print Library - web access")
-    ap.add_argument("--host", default="0.0.0.0", help="address to listen on (default: all, so the iPad can connect)")
-    ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--pin", help="PIN to log in with (default: a random one that is remembered)")
+    ap.add_argument("--host", default=env("LIBRARY_HOST", "0.0.0.0"),
+                    help="address to listen on (default: all; use 127.0.0.1 behind a reverse proxy) [env LIBRARY_HOST]")
+    ap.add_argument("--port", type=int, default=int(env("LIBRARY_PORT", "8765")), help="[env LIBRARY_PORT]")
+    ap.add_argument("--pin", default=env("LIBRARY_PIN"),
+                    help="PIN to log in with (default: a random one that is remembered) [env LIBRARY_PIN]")
     ap.add_argument("--no-pin", action="store_true", help="do not ask for a PIN (trusted networks only!)")
-    ap.add_argument("--folder", help="library folder (if no scan has been saved yet)")
+    ap.add_argument("--folder", default=env("LIBRARY_FOLDER"),
+                    help="library folder (if none has been chosen yet) [env LIBRARY_FOLDER]")
+    ap.epilog = "Settings, scan results and thumbnails are kept in the home folder; set DESIGN_BROWSER_HOME to change that."
+    ap.add_argument("--secure-cookie", action="store_true",
+                    help="mark the login cookie Secure (when a reverse proxy serves the site over https)")
     args = ap.parse_args()
+    HTTPS_COOKIE = args.secure_cookie
 
     AUTH = Auth(not args.no_pin, args.pin)
     if args.folder and os.path.isdir(args.folder) and not LIB.artists:
@@ -779,16 +799,28 @@ def main():
     ip = lan_ip()
     print("\n  3D Print Library - web access")
     print("  -----------------------------")
-    print(f"  On this PC:        http://localhost:{args.port}")
-    print(f"  On your iPad:      http://{ip}:{args.port}")
+    print(f"  On this machine:   http://localhost:{args.port}")
+    print(f"  On your network:   http://{ip}:{args.port}")
     if AUTH.required:
         print(f"  PIN:               {AUTH.pin}")
     else:
         print("  PIN:               (disabled - anyone on your network can open this!)")
     print(f"  Library:           {LIB.root or 'not chosen yet - choose it in the browser'}"
           f"  ({sum(len(a['designs']) for a in LIB.artists.values())} designs in the saved scan)")
-    print("\n  iPad and PC must be on the same Wi-Fi. If Windows asks, allow Python on PRIVATE networks.")
-    print("  Press Ctrl+C to stop.\n")
+    print(f"  Settings/cache:    {core.DATA_DIR}")
+    if sys.platform.startswith("win"):
+        print("\n  iPad and PC must be on the same Wi-Fi. If Windows asks, allow Python on PRIVATE networks.")
+    else:
+        print(f"\n  Devices must be on the same network. If it cannot be reached, open the port in the firewall "
+              f"(e.g. sudo ufw allow {args.port}/tcp).")
+    print("  Press Ctrl+C to stop.\n", flush=True)
+
+    def _term(*_a):  # systemd / docker stop
+        raise KeyboardInterrupt
+    try:
+        signal.signal(signal.SIGTERM, _term)
+    except (ValueError, OSError, AttributeError):
+        pass
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

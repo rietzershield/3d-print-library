@@ -26,7 +26,14 @@ IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 RENDERS_DIR = "Renders"  # per-artist folder for pictures downloaded from the internet
 AVATAR_NAMES = ("artist", "avatar", "profile", "logo", "icon", "photo", "portrait")
 COVER_NAMES = ("cover", "preview", "render", "thumbnail", "thumb", "main")
-CONFIG = os.path.join(os.path.expanduser("~"), ".design_browser.json")
+# Where settings, scan results and thumbnails are kept. Default: the user's home folder. A Linux service / Docker
+# container sets DESIGN_BROWSER_HOME (or `--data-dir`) to its own folder, e.g. /var/lib/3d-print-library.
+DATA_DIR = os.environ.get("DESIGN_BROWSER_HOME") or os.path.expanduser("~")
+try:
+    os.makedirs(DATA_DIR, exist_ok=True)
+except OSError:
+    pass
+CONFIG = os.path.join(DATA_DIR, ".design_browser.json")
 
 
 def load_config():
@@ -43,12 +50,16 @@ def save_config(**updates):
     try:
         with open(CONFIG, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=1)
+        try:
+            os.chmod(CONFIG, 0o600)  # holds the login tokens (and the Cults3D key if no keyring) - owner only
+        except OSError:
+            pass
     except Exception:
         pass
 
 
 
-CACHE = os.path.join(os.path.expanduser("~"), ".design_browser_cache.json")
+CACHE = os.path.join(DATA_DIR, ".design_browser_cache.json")
 CACHE_VERSION = 1
 
 

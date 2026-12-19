@@ -369,6 +369,7 @@ $("#logoutBtn").onclick = async () => { await api("/api/logout", {}).catch(() =>
 /* ------------------------------------------------------------- library */
 async function loadLibrary() {
   S.lib = await api("/api/library?q=" + enc(S.q));
+  applyCaps();
   renderTop(); renderSidebar();
   const keys = S.lib.artists.map(a => a.key);
   if (!keys.includes(S.key)) S.key = keys[0] || "";
@@ -435,7 +436,7 @@ function renderMain() {
         <div class="actions">
           ${A.missing ? `<button class="btn accent" id="aFind">Find missing pictures (${A.missing})</button>` : ""}
           <button class="btn" id="aRescan" ${busy ? "disabled" : ""}>Rescan artist</button>
-          <button class="btn" id="aOpen">Show on PC</button>
+          ${L.can_open ? `<button class="btn" id="aOpen">Show on PC</button>` : ""}
         </div></div></div>
     ${recent.length ? `<section class="recent"><div class="sechead"><h2>Recently added</h2><span class="cnt">${recent.length} new since you last marked them as seen</span>
       <button class="btn" id="aSeen">Mark as seen</button></div>
@@ -446,7 +447,7 @@ function renderMain() {
   if (sn) sn.onclick = async () => { try { await api("/api/mark-seen", {key: A.key}); await loadLibrary(); toast("Marked as seen"); } catch (e) { toast(e.message, true); } };
   const f = $("#aFind"); if (f) f.onclick = openFinder;
   $("#aRescan").onclick = async () => { try { await api("/api/rescan-artist", {key: A.key}); kick(); toast("Rescanning " + A.name); } catch (e) { toast(e.message, true); } };
-  $("#aOpen").onclick = () => showOnPc({artist: A.key});
+  const ao = $("#aOpen"); if (ao) ao.onclick = () => showOnPc({artist: A.key});
 }
 function card(d, tag) {
   const chips = d.types.slice(0, 3).map(t => `<span class="chip">${esc(t)}</span>`).join("");
@@ -544,6 +545,7 @@ $("#gClose").onclick = closeGallery;
 $("#gPrev").onclick = () => showPic(G.i - 1);
 $("#gNext").onclick = () => showPic(G.i + 1);
 $("#gOpen").onclick = () => showOnPc({design: G.d.id});
+function applyCaps() { $("#gOpen").style.display = S.lib && S.lib.can_open === false ? "none" : ""; }
 $("#gThumbs").addEventListener("click", e => { const t = e.target.closest(".gt"); if (t) showPic(+t.dataset.n); });
 document.addEventListener("keydown", e => {
   if (!$("#gallery").classList.contains("show")) { if (e.key === "Escape") document.querySelectorAll(".modal.show").forEach(m => m.classList.remove("show")); return; }

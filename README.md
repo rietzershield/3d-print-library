@@ -65,3 +65,47 @@ pyinstaller --onefile --name DesignServer --icon app_icon.ico --add-data "web_ui
 ## Notes
 
 Pictures downloaded from artists' shop pages belong to those artists; use them for your own library only. The web server is meant for a trusted home network. For access away from home, use a VPN such as Tailscale rather than exposing the port to the internet.
+
+## Hosting the web part on a Linux machine
+
+Only `library_core.py`, `design_server.py`, `web_ui.html` (and Pillow) are needed - no tkinter, no desktop. Python 3.9+.
+
+**Quick start**
+
+```bash
+sudo apt install python3 python3-venv          # Debian / Ubuntu (other distros: the same packages)
+bash linux/install_linux.sh --no-service       # creates .venv and installs Pillow
+bash linux/start_web.sh --folder /srv/3d-library --pin 123456
+```
+
+Then open `http://<ip-of-the-linux-machine>:8765` on the iPad / any browser and log in with the PIN.
+
+**Run it as a service that starts at boot (systemd)**
+
+```bash
+sudo PIN=123456 bash linux/install_linux.sh /srv/3d-library      # system service, runs as the user who ran sudo
+bash linux/install_linux.sh /srv/3d-library --user              # or a user service, no root
+journalctl -u 3d-print-library -f                                # log (use --user for the user service)
+```
+
+The service user needs **write access** to the library folder: downloaded pictures are saved to `<Artist>/<Model>/Renders/`.
+Settings, scan results and thumbnails go to `/var/lib/3d-print-library` (system service) or your home folder.
+
+**Docker**
+
+```bash
+# edit docker-compose.yml: the library path, the PIN, and optionally `user:`
+docker compose up -d --build
+```
+
+**Settings** (command-line option or environment variable): `--folder` / `LIBRARY_FOLDER`, `--pin` / `LIBRARY_PIN`,
+`--port` / `LIBRARY_PORT`, `--host` / `LIBRARY_HOST`, `DESIGN_BROWSER_HOME` (where settings and cache are kept).
+
+**Notes**
+
+- "Show on PC" is hidden automatically on a machine without a screen.
+- The PIN and the traffic are not encrypted on plain HTTP. For access from outside your home network use a VPN (WireGuard / Tailscale),
+  or put a reverse proxy with HTTPS in front (Caddy, nginx) and start the server with `--host 127.0.0.1 --secure-cookie`.
+- Open the port if a firewall is active, e.g. `sudo ufw allow 8765/tcp`.
+- A library folder on a NAS works when it is mounted on the Linux machine (NFS / SMB). Folder names are case-sensitive on Linux.
+- Scan results saved on Windows are not reused on Linux - press **Scan folder** once.
