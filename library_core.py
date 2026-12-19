@@ -422,6 +422,19 @@ def http_text(url):
     return http_get(url)[0].decode("utf-8", "replace")
 
 
+def http_post_json(url, obj, timeout=20):
+    _throttle()
+    req = urllib.request.Request(url, data=json.dumps(obj).encode(), method="POST",
+                                 headers={"User-Agent": UA, "Content-Type": "application/json", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read(20_000_000).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        raise FetchError(f"HTTP {e.code}")
+    except Exception as e:
+        raise FetchError(str(e))
+
+
 class _Page(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -730,13 +743,77 @@ def website_products(url, on_page=None, max_pages=6):
     return out
 
 
+# ---- Ecwid shops (very common on WordPress sites): the product page is a JavaScript shell, the pictures of the
+# product come from Ecwid's storefront API, not from the HTML.
+ECWID_REGIONS = ("eu-fra2", "eu-fra1", "us-west1", "us-east1", "ap-sin1")
+
+
+def _ecwid_store_id(html):
+    m = (re.search(r"ecwid\.com/script\.js\?(\d{4,})", html)
+         or re.search(r"cloudfront\.net/images/(\d{5,})/", html) or re.search(r"data-storeid=[\"'](\d{4,})", html))
+    return m.group(1) if m else None
+
+
+def _ecwid_product_id(url):
+    u = urllib.parse.unquote(url)
+    m = (re.search(r"-p(\d{5,})(?:[/?#]|$)", u) or re.search(r"/p/(\d{5,})(?:[/?#]|$)", u)
+         or re.search(r"[?&](?:id|product)=(\d{5,})", u))
+    return int(m.group(1)) if m else None
+
+
+def ecwid_images(html, url):
+    """All pictures of an Ecwid product (full size, main picture first). [] if this is not an Ecwid product page."""
+    store, pid = _ecwid_store_id(html), _ecwid_product_id(url)
+    if not (store and pid):
+        return []
+    hosts = []
+    try:  # the shop's script tells which regional API server it uses
+        js = http_text(f"https://app.ecwid.com/script.js?{store}")
+        hosts += re.findall(r"([a-z0-9]+-[a-z0-9]+-storefront-api\.ecwid\.com)", js)
+    except FetchError:
+        pass
+    hosts += [f"{r}-storefront-api.ecwid.com" for r in ECWID_REGIONS] + ["storefront-api.ecwid.com", "app.ecwid.com"]
+    body = {"lang": "en", "productIdentifier": {"type": "PUBLISHED", "productId": pid}}
+    for host in _dedupe(hosts):
+        try:
+            data = http_post_json(f"https://{host}/storefront/api/v1/{store}/catalog/product", body)
+        except FetchError:
+            continue
+        items = (data.get("defaultOptionsOverrides", {}).get("variationOverrides", {}).get("mediaItems") or [])
+        urls = []
+        for it in sorted(items, key=lambda m: 0 if m.get("isMain") else 1):
+            if it.get("type", "PICTURE") == "PICTURE":
+                u = it.get("imageOriginalUrl") or it.get("image1500pxUrl") or it.get("image800pxUrl")
+                if u:
+                    urls.append(u)
+        if urls:
+            return _dedupe(urls)
+    return []
+
+
+def _id_images(html, url):
+    """Images whose address contains the product's number (e.g. .../products/848902692/...), biggest versions first."""
+    pid = _ecwid_product_id(url) or (lambda m: int(m.group(1)) if m else None)(re.search(r"(\d{6,})/?(?:[?#].*)?$", url))
+    if not pid:
+        return []
+    found = re.findall(r"https?://[^\s\"'<>)]*/%s/[^\s\"'<>)]+?\.(?:jpe?g|png|webp)" % pid, html.replace("\\/", "/"))
+    originals = re.findall(r"originalImageUrl:\s*\"(https?://[^\"]+)\"", html)
+    originals = [u for u in originals if str(pid) in u]
+    return _dedupe(originals + found)
+
+
 def website_images(html, base):
-    """Picture links on a product page: structured data / og:image first, page images only when those are missing."""
+    """Picture links on a product page: the shop's own gallery data first, then structured data / og:image,
+    page images only when nothing else is available."""
+    shop = ecwid_images(html, base)
+    if shop:
+        return shop
     page = parse_page(html)
     urls = [i for _u, _n, imgs in _ld_products(page, base) for i in imgs]
     urls += [urllib.parse.urljoin(base, i) for k in ("og:image", "og:image:secure_url", "twitter:image") for i in page.metas.get(k, [])]
     if len(_dedupe(urls)) < 2:
-        urls += [urllib.parse.urljoin(base, i) for i in page.free_imgs]
+        mine = _id_images(html, base)  # pictures that carry this product's number in their address
+        urls += mine if mine else [urllib.parse.urljoin(base, i) for i in page.free_imgs]
     good = []
     for u in urls:
         low = u.lower().split("?")[0]
@@ -1027,7 +1104,7 @@ def _unique(path):
     return cand
 
 
-def download_pictures(product, design, limit=8):
+def download_pictures(product, design, limit=15):
     """Download a product's pictures next to the model. Returns the number saved."""
     if product.get("images"):  # picture links already known (Cults3D API)
         urls = product["images"]

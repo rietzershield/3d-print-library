@@ -71,7 +71,7 @@ Pictures downloaded from artists' shop pages belong to those artists; use them f
 Paste any page that lists the artist's models (their shop, store or portfolio page). The app reads Shopify and WooCommerce shops
 through their product feeds, other sites through schema.org product data or by following the product links on the page (including
 "next page" links, and the site map if the page itself shows nothing). Models are matched to products by their main (character)
-name, and pictures come from the product page's own gallery (not from "related products"). Sites that block automatic access or
+name, and pictures come from the product page's own gallery (not from "related products"). Ecwid shops (common on WordPress sites, e.g. sanix3d.com) are supported: the full picture gallery of a product is read from Ecwid's storefront data. Sites that block automatic access or
 build their pages only with JavaScript may not work - the finder then tells you so.
 
 ## Hosting the web part on a Linux machine
