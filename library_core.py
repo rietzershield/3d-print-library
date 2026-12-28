@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -18,7 +19,7 @@ import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 MODEL_EXT = {".stl", ".3mf", ".obj", ".step", ".stp", ".gcode", ".amf", ".ply", ".scad", ".f3d", ".blend",
              ".lys", ".ctb", ".chitubox"}
@@ -142,6 +143,91 @@ def _images_in(folder):
     for root, _d, files in os.walk(folder):
         out += [os.path.join(root, f) for f in files if ext(f) in IMG_EXT]
     return sorted(out, key=lambda p: (p.count(os.sep), p.lower()))
+
+
+# ------------------------------------------------------------------ fast pictures (shared by app + web)
+# Big pictures are decoded ONCE, scaled down and stored as small JPEG files on disk. The desktop app and the web
+# server both use that cache, so a library is only decoded the first time it is shown; after that pictures appear
+# instantly (a 4000x3000 render takes ~60 ms to decode, its cached thumbnail ~1 ms).
+THUMB_DIR = os.path.join(DATA_DIR, ".design_browser_thumbs")
+THUMB_SIZES = (96, 192, 360, 480, 720, 1200)   # cover thumbnails: SHORT side in pixels
+FIT_SIZES = (1200, 1600, 2400)                 # screen-size pictures: LONGEST side in pixels
+_thumb_locks, _thumb_locks_guard = {}, threading.Lock()
+
+
+def bucket(width, sizes=THUMB_SIZES):
+    return next((s for s in sizes if s >= width), sizes[-1])
+
+
+def flatten_image(im):
+    """Upright RGB picture; transparency is composited on the dark UI colour."""
+    im = ImageOps.exif_transpose(im)
+    if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+        im = im.convert("RGBA")
+        bg = Image.new("RGB", im.size, (30, 34, 44))
+        bg.paste(im, mask=im.split()[-1])
+        return bg
+    return im.convert("RGB")
+
+
+def thumb_key(path, width, mode):
+    st = os.stat(path)
+    raw = f"{os.path.normcase(os.path.abspath(path))}|{mode}|{width}|{st.st_mtime_ns}|{st.st_size}"
+    return hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()[:24]
+
+
+def cached_thumb(path, width, mode="cover", quality=82):
+    """Path of a cached JPEG of `path`, created if needed (thread-safe, written atomically).
+    mode "cover": the SHORT side is `width` (cards, avatars);  mode "fit": the LONGEST side is at most `width`."""
+    key = thumb_key(path, width, mode)
+    out = os.path.join(THUMB_DIR, key[:2], key + ".jpg")
+    if os.path.exists(out):
+        return out, key
+    with _thumb_locks_guard:
+        lock = _thumb_locks.setdefault(key, threading.Lock())
+    with lock:
+        if os.path.exists(out):
+            return out, key
+        with Image.open(path) as im:
+            if im.format == "JPEG":  # let the decoder skip detail we throw away (1/2, 1/4, 1/8 scale)
+                im.draft("RGB", (width, width) if mode == "cover" else (width // 2, width // 2))
+            im = flatten_image(im)
+        w, h = im.size
+        if mode == "cover":
+            s = width / min(w, h)
+            if s < 1:
+                im = im.resize((max(1, round(w * s)), max(1, round(h * s))), Image.LANCZOS, reducing_gap=2.0)
+            w, h = im.size
+            lim = width * 4  # absurdly long panoramas: keep the centre
+            if w > lim:
+                im = im.crop(((w - lim) // 2, 0, (w + lim) // 2, h))
+            elif h > lim:
+                im = im.crop((0, (h - lim) // 2, w, (h + lim) // 2))
+        elif max(w, h) > width:
+            s = width / max(w, h)
+            im = im.resize((max(1, round(w * s)), max(1, round(h * s))), Image.LANCZOS, reducing_gap=2.0)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        tmp = f"{out}.{os.getpid()}.{threading.get_ident()}.tmp"
+        im.save(tmp, "JPEG", quality=quality, optimize=True, progressive=(mode == "fit"))
+        os.replace(tmp, out)
+    with _thumb_locks_guard:
+        _thumb_locks.pop(key, None)
+    return out, key
+
+
+def warm_thumbs(jobs, workers=2, should_stop=lambda: False):
+    """Create cached thumbnails in the background. jobs: iterable of (path, width, mode)."""
+    import concurrent.futures as cf
+
+    def one(job):
+        if should_stop():
+            return
+        try:
+            cached_thumb(*job)
+        except Exception:
+            pass
+    with cf.ThreadPoolExecutor(max_workers=workers) as ex:
+        list(ex.map(one, jobs))
 
 
 def needs_pictures(d):

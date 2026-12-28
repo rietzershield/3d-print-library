@@ -186,6 +186,8 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--te
 }
 .gt{aspect-ratio:4/3;border-radius:10px;overflow:hidden;border:2px solid var(--border);padding:0;background:#1e222c;position:relative}
 .gt img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#gImg{transition:filter .25s}#gImg.loading{filter:blur(6px)}
+.thumb img,.gt img,.av img{opacity:0;transition:opacity .2s}.thumb img.ok,.gt img.ok,.av img.ok{opacity:1}
 .gt.sel{border-color:var(--accent)}
 .g-empty{color:var(--muted);text-align:center;line-height:1.5}
 
@@ -401,7 +403,7 @@ function renderTop() {
 
 function avatar(id, name, big, logo) {
   const w = big ? 192 : 96;
-  return `<div class="av${big ? " big" : ""}${logo ? " logo" : ""}">${esc(initials(name))}${id ? `<img src="/thumb/${id}?w=${w}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ""}</div>`;
+  return `<div class="av${big ? " big" : ""}${logo ? " logo" : ""}">${esc(initials(name))}${id ? `<img src="/thumb/${id}?w=${w}" alt="" loading="lazy" decoding="async" onload="this.classList.add('ok')" onerror="this.remove()">` : ""}</div>`;
 }
 function renderSidebar() {
   const list = S.lib ? S.lib.artists : [];
@@ -427,6 +429,7 @@ function renderMain() {
     m.innerHTML = h; return;
   }
   const busy = running();
+  _eager = 0;
   const recent = A.designs.filter(d => d.new);
   const sub = `${A.designs.length} design${A.designs.length === 1 ? "" : "s"} · tap a design to see all its pictures` +
     (A.missing ? ` · ${A.missing} without pictures` : "") + (A.scanned_at ? ` · scanned ${when(A.scanned_at)}` : "");
@@ -449,10 +452,11 @@ function renderMain() {
   $("#aRescan").onclick = async () => { try { await api("/api/rescan-artist", {key: A.key}); kick(); toast("Rescanning " + A.name); } catch (e) { toast(e.message, true); } };
   const ao = $("#aOpen"); if (ao) ao.onclick = () => showOnPc({artist: A.key});
 }
+let _eager = 0;
 function card(d, tag) {
   const chips = d.types.slice(0, 3).map(t => `<span class="chip">${esc(t)}</span>`).join("");
   return `<button class="card${tag && d.new ? " isnew" : ""}" data-id="${esc(d.id)}">
-    <div class="thumb">${tag && d.new ? `<span class="newtag">NEW</span>` : ""}${d.cover ? "" : "No preview"}${d.cover ? `<img src="/thumb/${d.cover}?w=480" alt="" loading="lazy" decoding="async">` : ""}${d.images.length > 1 ? `<span class="n">▣ ${d.images.length}</span>` : ""}</div>
+    <div class="thumb">${tag && d.new ? `<span class="newtag">NEW</span>` : ""}${d.cover ? "" : "No preview"}${d.cover ? `<img src="/thumb/${d.cover}?w=480" alt="" ${_eager++ < 8 ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async" onload="this.classList.add('ok')">` : ""}${d.images.length > 1 ? `<span class="n">▣ ${d.images.length}</span>` : ""}</div>
     <div class="cname">${esc(d.name)}</div>
     <div class="cmeta"><span>${chips}</span><span>${d.files} file${d.files === 1 ? "" : "s"}</span></div></button>`;
 }
@@ -516,7 +520,7 @@ function openGallery(id) {
   G.d = d; G.i = 0;
   $("#gTitle").textContent = d.name;
   $("#gChips").innerHTML = d.types.slice(0, 4).map(t => `<span class="chip">${esc(t)}</span>`).join("");
-  $("#gThumbs").innerHTML = d.images.map((im, n) => `<button class="gt" data-n="${n}" aria-label="Picture ${n + 1}"><img src="/thumb/${im}?w=360" alt="" loading="lazy" decoding="async"></button>`).join("");
+  $("#gThumbs").innerHTML = d.images.map((im, n) => `<button class="gt" data-n="${n}" aria-label="Picture ${n + 1}"><img src="/thumb/${im}?w=360" alt="" loading="lazy" decoding="async" onload="this.classList.add('ok')"></button>`).join("");
   $("#gallery").classList.add("show"); showPic(0);
 }
 function showPic(n) {
@@ -534,13 +538,28 @@ function showPic(n) {
   $("#gEmpty").classList.add("hidden"); $("#gImg").classList.remove("hidden"); $("#gFull").classList.remove("hidden");
   G.i = (n + N) % N;
   const id = d.images[G.i];
-  $("#gImg").src = "/img/" + id; $("#gFull").href = "/img/" + id;
+  showBig(id); $("#gFull").href = "/img/" + id;
   $("#gCount").textContent = `${G.i + 1} / ${N}`;
   document.querySelectorAll("#gThumbs .gt").forEach((t, k) => t.classList.toggle("sel", k === G.i));
   const sel = $("#gThumbs .gt.sel"); if (sel) sel.scrollIntoView({block: "nearest", inline: "center"});
-  [1, -1].forEach(o => { const im = new Image(); im.src = "/img/" + d.images[(G.i + o + N) % N]; });
+  [1, -1, 2].forEach(o => { if (N > Math.abs(o)) preload(d.images[(G.i + o + N) % N]); });
 }
-function closeGallery() { $("#gallery").classList.remove("show"); $("#gImg").removeAttribute("src"); }
+/* Pictures of a model: show the small thumbnail that is already loaded at once, swap in the screen-size version
+   (max 1600 px, cached on the server) as soon as it has arrived. The untouched original stays behind "Open original". */
+const BIG = 1600, _pre = new Map();
+function preload(id) {
+  if (_pre.has(id)) return _pre.get(id);
+  const im = new Image(); im.decoding = "async"; im.src = `/img/${id}?w=${BIG}`;
+  const p = im.decode ? im.decode().catch(() => {}).then(() => im) : Promise.resolve(im);
+  _pre.set(id, p); if (_pre.size > 12) _pre.delete(_pre.keys().next().value);
+  return p;
+}
+function showBig(id) {
+  const el = $("#gImg"); G.cur = id;
+  el.classList.add("loading"); el.src = `/thumb/${id}?w=360`;
+  preload(id).then(() => { if (G.cur === id) { el.src = `/img/${id}?w=${BIG}`; el.classList.remove("loading"); } });
+}
+function closeGallery() { $("#gallery").classList.remove("show"); G.cur = null; $("#gImg").removeAttribute("src"); }
 $("#gClose").onclick = closeGallery;
 $("#gPrev").onclick = () => showPic(G.i - 1);
 $("#gNext").onclick = () => showPic(G.i + 1);

@@ -19,6 +19,7 @@ Expected folder layout (flexible):
 
 Run:  python design_browser.py
 """
+import collections
 import json
 import os
 import queue
@@ -45,6 +46,7 @@ from library_core import (CultsApi, FetchError, cults_api_products, cults_nick, 
                           load_cache, load_config, match_products, needs_pictures, normalize_cults,
                           save_cache, save_config, save_cults_creds, scan_artist, scan_library, sort_key,
                           mark_new, mark_new_artist, recent_designs, mark_seen)
+import library_core as core
 
 
 # -------------------------------------------------------------------- theme
@@ -126,7 +128,10 @@ def px(n):
 
 
 # --------------------------------------------------------------- thumbnails
-_cache = {}
+_CACHE_MAX = 700
+_cache = collections.OrderedDict()  # small LRU: finished PhotoImages (a big library must not fill the memory)
+_mask_cache = {}
+_ui_post = [None]  # set by App: runs a function on the Tk thread (worker threads never touch Tk)
 
 
 def _font(size):
@@ -151,42 +156,124 @@ def placeholder(size, text):
 
 
 def _mask(size, radius):
-    k = 4  # supersample for smooth edges
-    m = Image.new("L", (size[0] * k, size[1] * k), 0)
-    ImageDraw.Draw(m).rounded_rectangle((0, 0, size[0] * k - 1, size[1] * k - 1), radius=radius * k, fill=255)
-    return m.resize(size, Image.LANCZOS)
+    key = (size, radius)
+    m = _mask_cache.get(key)
+    if m is None:
+        k = 4  # supersample for smooth edges
+        m = Image.new("L", (size[0] * k, size[1] * k), 0)
+        ImageDraw.Draw(m).rounded_rectangle((0, 0, size[0] * k - 1, size[1] * k - 1), radius=radius * k, fill=255)
+        m = _mask_cache[key] = m.resize(size, Image.LANCZOS)
+    return m
 
 
-def photo(path, size, circle=False, label="", contain=False):
-    """Cropped-to-fill picture with rounded corners (or a circle) for the dark UI.
-    contain=True shows the whole picture (used for artist logos) instead of cropping it."""
-    key = (path, size, circle, label, contain)
-    if key in _cache:
-        return _cache[key]
+def render_pil(path, size, circle=False, label="", contain=False):
+    """The finished picture (cropped to fill, rounded corners / circle) as a PIL image. Needs no Tk, so it can run
+    in a worker thread. Big originals are read ONCE: the scaled-down copy is cached on disk (shared with the web
+    server) and every later load only decodes that small file."""
     img = None
     if path:
         try:
-            im = Image.open(path)
-            im.draft("RGB", (size[0] * 2, size[1] * 2))
-            im = im.convert("RGBA")  # transparent logos sit on the dark background
-            flat = Image.new("RGBA", im.size, (30, 34, 44, 255))
-            flat.alpha_composite(im)
-            im = flat.convert("RGB")
-            if contain:
-                inner = (int(size[0] * 0.8), int(size[1] * 0.8))
-                im.thumbnail(inner, Image.LANCZOS)
-                img = Image.new("RGB", size, (30, 34, 44))
-                img.paste(im, ((size[0] - im.width) // 2, (size[1] - im.height) // 2))
+            if contain:  # artist logos: whole picture, kept inside 80 %
+                src, _ = core.cached_thumb(path, max(64, -(-max(size) // 64) * 64), "fit", 90)
+                with Image.open(src) as im:
+                    im = im.convert("RGB")
+                    im.thumbnail((int(size[0] * 0.8), int(size[1] * 0.8)), Image.LANCZOS)
+                    img = Image.new("RGB", size, (30, 34, 44))
+                    img.paste(im, ((size[0] - im.width) // 2, (size[1] - im.height) // 2))
             else:
-                img = ImageOps.fit(im, size, Image.LANCZOS)
+                src, _ = core.cached_thumb(path, core.bucket(max(size)), "cover", 85)
+                with Image.open(src) as im:
+                    img = ImageOps.fit(im.convert("RGB"), size, Image.LANCZOS)
         except Exception:
             img = None
     if img is None:
         img = placeholder(size, label)
     img = img.convert("RGBA")
     img.putalpha(_mask(size, size[0] // 2 if circle else px(12)))
-    _cache[key] = ImageTk.PhotoImage(img)
-    return _cache[key]
+    return img
+
+
+def _remember(key, tkimg):
+    _cache[key] = tkimg
+    _cache.move_to_end(key)
+    while len(_cache) > _CACHE_MAX:
+        _cache.popitem(last=False)
+    return tkimg
+
+
+def photo(path, size, circle=False, label="", contain=False):
+    """PhotoImage of a picture (Tk thread). Used for small things; lists of pictures use photo_async()."""
+    key = (path, size, circle, label, contain)
+    hit = _cache.get(key)
+    if hit is not None:
+        _cache.move_to_end(key)
+        return hit
+    return _remember(key, ImageTk.PhotoImage(render_pil(path, size, circle, label, contain)))
+
+
+class Loader:
+    """Background picture loading: a few worker threads decode/scale pictures, always the most urgent one first
+    (the job's prio() says how urgent; None drops it). The Tk thread only wraps the finished picture."""
+
+    def __init__(self, workers=None):
+        self.cv = threading.Condition()
+        self.jobs = []
+        n = workers or max(2, min(4, os.cpu_count() or 2))
+        for i in range(n):
+            threading.Thread(target=self._run, name=f"pic-{i}", daemon=True).start()
+
+    def submit(self, fn, done, prio):
+        with self.cv:
+            self.jobs.append((fn, done, prio))
+            self.cv.notify()
+
+    def _next(self):
+        with self.cv:
+            while True:
+                best, bp, keep = None, None, []
+                for j in self.jobs:
+                    p = j[2]()
+                    if p is None:
+                        continue  # cancelled (card gone, other artist selected, window closed)
+                    keep.append(j)
+                    if bp is None or p < bp:
+                        best, bp = j, p
+                self.jobs = keep
+                if best:
+                    self.jobs.remove(best)
+                    return best
+                self.cv.wait()
+
+    def _run(self):
+        while True:
+            fn, done, _ = self._next()
+            try:
+                res = fn()
+            except Exception:
+                res = None
+            post = _ui_post[0]
+            if post:
+                post(done, res)
+
+
+LOADER = Loader()
+
+
+def photo_async(path, size, circle, label, contain, apply, prio):
+    """apply(PhotoImage) is called on the Tk thread - at once when the picture is already in memory."""
+    key = (path, size, circle, label, contain)
+    hit = _cache.get(key)
+    if hit is not None:
+        _cache.move_to_end(key)
+        apply(hit)
+        return
+
+    def done(pil):
+        if pil is None:
+            return
+        tk_img = _cache.get(key) or _remember(key, ImageTk.PhotoImage(pil))
+        apply(tk_img)
+    LOADER.submit(lambda: render_pil(path, size, circle, label, contain), done, prio)
 
 
 def initials(name):
@@ -243,7 +330,7 @@ class Gallery(tk.Toplevel):
         self.images = design.get("images") or []
         self.index = 0
         self.thumbs = []
-        self._full = (None, None)
+        self._alive, self._want = True, 0
         self._job = None
         self._preview_img = None
         self.title(f"{design['name']} – pictures")
@@ -303,6 +390,7 @@ class Gallery(tk.Toplevel):
         self.bind("<Left>", lambda e: self.images and self.show(self.index - 1))
         self.bind("<Right>", lambda e: self.images and self.show(self.index + 1))
         self.bind("<Escape>", lambda e: self.destroy())
+        self.bind("<Destroy>", lambda e: e.widget is self and setattr(self, "_alive", False), add="+")
         bind_wheel(self, lambda e: self.sc.yview_scroll(wheel_units(e), "units"))
         dark_titlebar(self)
         self.focus_set()
@@ -320,16 +408,24 @@ class Gallery(tk.Toplevel):
                 w.bind("<Button-1>", lambda e, n=i: self.show(n))
             frame.lab = lab
             self.thumbs.append(frame)
-        self._load_thumbs(0)
+        self._load_thumbs()
         self.show(0)
 
-    def _load_thumbs(self, start):
-        if not self.winfo_exists():
-            return
-        for i in range(start, min(start + 6, len(self.images))):
-            self.thumbs[i].lab.config(image=photo(self.images[i], self.tsize, False, "?"))
-        if start + 6 < len(self.images):
-            self.after(10, self._load_thumbs, start + 6)
+    def _load_thumbs(self):
+        """Strip thumbnails load in the background; the ones near the selected picture first."""
+        def alive():
+            try:
+                return self.winfo_exists()
+            except tk.TclError:
+                return False
+        for i, path in enumerate(self.images):
+            def apply(img, n=i):
+                try:
+                    self.thumbs[n].lab.config(image=img)
+                except tk.TclError:
+                    pass
+            photo_async(path, self.tsize, False, "?", False, apply,
+                        lambda n=i: abs(n - self.index) + 1 if self._alive else None)
 
     # -- preview
     def show(self, i):
@@ -358,26 +454,53 @@ class Gallery(tk.Toplevel):
         self._job = self.after(80, self._render)
 
     def _render(self):
+        """Big preview. Decoding/scaling happens in a worker thread from a cached screen-size copy (never the 5-20 MB
+        original again), so clicking through pictures never freezes the window. Finished previews are kept."""
         if not self.images:
             return
         path = self.images[self.index]
-        if self._full[0] != path:
-            try:
-                self._full = (path, Image.open(path).convert("RGB"))
-            except Exception:
-                self._full = (path, None)
-        img = self._full[1]
-        if img is None:
-            self.preview.config(image="", text="Cannot open this picture", fg=MUTED, font=(FONT, 12))
-            return
         w = max(self.stage.winfo_width() - px(150), 50)
         h = max(self.stage.winfo_height() - px(48), 50)
-        im = img.copy()
-        im.thumbnail((w, h), Image.LANCZOS)
-        im = im.convert("RGBA")
-        im.putalpha(_mask(im.size, px(12)))
-        self._preview_img = ImageTk.PhotoImage(im)
-        self.preview.config(image=self._preview_img, text="")
+        self._want += 1
+        want = self._want
+        key = ("preview", path, w, h)
+        hit = _cache.get(key)
+        if hit is not None:
+            _cache.move_to_end(key)
+            self._preview_img = hit
+            self.preview.config(image=hit, text="")
+            self._prefetch()
+            return
+
+        def work():
+            src, _ = core.cached_thumb(path, 1600 if max(w, h) <= 1600 else 2400, "fit", 88)
+            with Image.open(src) as im:
+                im = im.convert("RGB")
+                im.thumbnail((w, h), Image.LANCZOS)
+            im = im.convert("RGBA")
+            im.putalpha(_mask(im.size, px(12)))
+            return im
+
+        def done(im):
+            if not self._alive or want != self._want:
+                return
+            if im is None:
+                self.preview.config(image="", text="Cannot open this picture", fg=MUTED, font=(FONT, 12))
+                return
+            self._preview_img = _remember(key, ImageTk.PhotoImage(im))
+            self.preview.config(image=self._preview_img, text="")
+            self._prefetch()
+        LOADER.submit(work, done, lambda: 0 if self._alive and want == self._want else None)
+
+    def _prefetch(self):
+        """Create the screen-size copies of the next/previous pictures so that clicking on is instant."""
+        n = len(self.images)
+        size = 1600 if max(self.stage.winfo_width(), self.stage.winfo_height()) <= 1600 else 2400
+        for off in (1, -1, 2):
+            if n > abs(off):
+                p = self.images[(self.index + off) % n]
+                LOADER.submit(lambda p=p: core.cached_thumb(p, size, "fit", 88) and None, lambda _r: None,
+                              lambda: 500 + off if self._alive else None)
 
 
 class ImageFinder(tk.Toplevel):
@@ -646,8 +769,11 @@ class App(tk.Tk):
         self.scanning = False
         self.scanned_at = None
         self._load_token = 0
+        self._tree_token = 0
         self._resize_job = None
         self.IW, self.IH = px(212), px(160)
+        _ui_post[0] = self.post
+        self._view_job, self._view_mid = None, 0
 
         self._style()
         self._build_ui()
@@ -670,8 +796,9 @@ class App(tk.Tk):
         self._uiq.put((fn, args))
 
     def _drain_ui(self):
+        end = time.perf_counter() + 0.012  # never hold the UI for more than ~12 ms per round
         try:
-            while True:
+            while time.perf_counter() < end:
                 fn, args = self._uiq.get_nowait()
                 try:
                     fn(*args)
@@ -679,7 +806,7 @@ class App(tk.Tk):
                     print("UI callback failed:", e, file=sys.stderr)
         except queue.Empty:
             pass
-        self.after(30, self._drain_ui)
+        self.after(8 if not self._uiq.empty() else 30, self._drain_ui)
 
     # -- styling
     def _style(self):
@@ -792,7 +919,8 @@ class App(tk.Tk):
         wrap.pack(fill="both", expand=True)
         self.canvas = tk.Canvas(wrap, highlightthickness=0, bg=BG, bd=0)
         vs = ttk.Scrollbar(wrap, command=self.canvas.yview, style="Dark.Vertical.TScrollbar")
-        self.canvas.configure(yscrollcommand=vs.set)
+        self.vscroll = vs
+        self.canvas.configure(yscrollcommand=self._on_yview)
         vs.pack(side="right", fill="y")
         self.canvas.pack(side="left", fill="both", expand=True)
         self.grid_frame = tk.Frame(self.canvas, bg=BG)
@@ -945,6 +1073,7 @@ class App(tk.Tk):
 
     def refresh_tree(self):
         sel = self.current
+        self._tree_token += 1
         self.tree.delete(*self.tree.get_children())
         size = (px(40), px(40))
         for key in sorted(self.artists, key=lambda k: sort_key(self.artists[k]["name"])):
@@ -952,7 +1081,14 @@ class App(tk.Tk):
             designs = self.matches(art)
             if not designs:
                 continue
-            img = photo(art["avatar"], size, True, initials(art["name"]), art.get("avatar_logo", False))
+            lbl, logo = initials(art["name"]), art.get("avatar_logo", False)
+            img = photo(None, size, True, lbl)  # initials at once, the real picture follows in the background
+            if art["avatar"]:
+                cached = _cache.get((art["avatar"], size, True, lbl, logo))
+                if cached is not None:
+                    img = cached
+                else:
+                    self._tree_avatar(key, art["avatar"], size, lbl, logo)
             self.tree.insert("", "end", iid=key, image=img, text=f"   {art['name']}   ·  {len(designs)}"
                              + (f"   ●{len(recent_designs(art))} new" if recent_designs(art) else ""))
         if sel and self.tree.exists(sel):
@@ -961,6 +1097,17 @@ class App(tk.Tk):
             self.tree.selection_set(self.tree.get_children()[0])
         else:
             self.show_artist(None)
+
+    def _tree_avatar(self, key, path, size, lbl, logo):
+        token = self._tree_token
+
+        def apply(img):
+            try:
+                if token == self._tree_token and self.tree.exists(key):
+                    self.tree.item(key, image=img)
+            except tk.TclError:
+                pass
+        photo_async(path, size, True, lbl, logo, apply, lambda: 0 if token == self._tree_token else None)
 
     def on_select(self, _e):
         sel = self.tree.selection()
@@ -993,7 +1140,16 @@ class App(tk.Tk):
 
         art = self.artists[key]
         designs = self.matches(art)
-        self.hdr_img.config(image=photo(art["avatar"], (px(88), px(88)), True, initials(art["name"]), art.get("avatar_logo", False)))
+        hs, hl = (px(88), px(88)), initials(art["name"])
+        self.hdr_img.config(image=photo(None, hs, True, hl))
+        if art["avatar"]:
+            tok = self._load_token
+
+            def set_hdr(img):
+                if tok == self._load_token:
+                    self.hdr_img.config(image=img)
+            photo_async(art["avatar"], hs, True, hl, art.get("avatar_logo", False), set_hdr,
+                        lambda: 0 if tok == self._load_token else None)
         self.hdr_name.config(text=art["name"])
         missing = sum(1 for d in art["designs"] if needs_pictures(d))
         sub = f"{len(designs)} design{'s' if len(designs) != 1 else ''}   ·   click a design to see all its pictures"
@@ -1025,7 +1181,7 @@ class App(tk.Tk):
             self.cards.append(self.make_card(d, blank, new=bool(recent) and d in recent))
         self.layout_cards()
         self.canvas.yview_moveto(0)
-        self.load_images(self._load_token, 0)
+        self.load_images()
 
     def make_header(self, title, sub="", button=None, command=None):
         f = tk.Frame(self.grid_frame, bg=BG)
@@ -1066,6 +1222,7 @@ class App(tk.Tk):
         meta.pack(side="right")
 
         card.img_label, card.design, card.bgw, card.is_new = img, d, [card, img, name, row, meta], new
+        card.img_state, card._y = 0, 0
         for w in walk(card):
             w.bind("<Enter>", lambda e, c=card: self.hover(c, True), add="+")
             w.bind("<Leave>", lambda e, c=card: self.on_leave(e, c), add="+")
@@ -1086,18 +1243,47 @@ class App(tk.Tk):
             w = w.master
         self.hover(card, False)
 
-    def load_images(self, token, start):
-        """Load card pictures in small batches so the UI stays responsive."""
-        if token != self._load_token:
-            return
+    def load_images(self):
+        """Queue the card pictures. Cards on screen (and just below) come first, the rest follows in the background."""
+        self._update_card_pos()
         size = (self.IW, self.IH)
-        for card in self.cards[start:start + 6]:
-            if not hasattr(card, "design"):
+        token = self._load_token
+        for card in self.cards:
+            d = getattr(card, "design", None)
+            if d is None or card.img_state:
                 continue
-            d = card.design
-            card.img_label.config(image=photo(d["image"], size, False, "" if d["image"] else "No preview"))
-        if start + 6 < len(self.cards):
-            self.after(10, self.load_images, token, start + 6)
+            card.img_state = 1
+
+            def apply(img, c=card):
+                try:
+                    c.img_label.config(image=img)
+                except tk.TclError:
+                    pass
+
+            def prio(c=card):
+                if token != self._load_token:
+                    return None
+                return abs(c._y - self._view_mid)
+            photo_async(d["image"], size, False, "" if d["image"] else "No preview", False, apply, prio)
+
+    def _update_card_pos(self):
+        """Remember where every card is (plain numbers, so worker threads can rank the jobs without touching Tk)."""
+        self.update_idletasks()
+        for c in self.cards:
+            c._y = c.winfo_y() + c.winfo_height() // 2
+        self._note_view()
+
+    def _note_view(self):
+        self._view_mid = self.canvas.canvasy(0) + self.canvas.winfo_height() / 2
+
+    def _on_yview(self, a, b):
+        self.vscroll.set(a, b)
+        if self._view_job is None:
+            self._view_job = self.after(40, self._view_moved)
+
+    def _view_moved(self):
+        self._view_job = None
+        self._note_view()  # queued jobs re-rank themselves: whatever is near the new position loads next
 
     def layout_cards(self):
         width = max(self.canvas.winfo_width() - px(36), 1)
@@ -1116,11 +1302,15 @@ class App(tk.Tk):
             if col >= cols:
                 row, col = row + 1, 0
 
+    def _relayout(self):
+        self.layout_cards()
+        self._update_card_pos()
+
     def on_resize(self, e):
         self.canvas.itemconfigure(self.win, width=max(e.width - px(18), 1))
         if self._resize_job:
             self.after_cancel(self._resize_job)
-        self._resize_job = self.after(120, self.layout_cards)
+        self._resize_job = self.after(120, self._relayout)
 
 
 if __name__ == "__main__":

@@ -31,16 +31,14 @@ import urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw
 
 import library_core as core
 
 VERSION = "1.0"
 BASE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-THUMB_DIR = os.path.join(core.DATA_DIR, ".design_browser_thumbs")
 HTTPS_COOKIE = False  # set by --secure-cookie (when a reverse proxy serves the site over HTTPS)
 COOKIE = "dbtoken"
-THUMB_SIZES = (96, 192, 360, 480, 720, 1200)
 FULL_MAX = 2400
 
 
@@ -105,6 +103,8 @@ class Library:
                 if d.get("image"):
                     ids[pid(d["image"])] = d["image"]
         self.ids, self.design_paths = ids, designs
+        if "warm_cache" in globals():  # not yet defined while the first load runs at import time
+            warm_cache(self)
 
     # -- scan jobs
     def _begin(self, kind, label, artist=""):
@@ -324,60 +324,52 @@ _thumb_slots = threading.Semaphore(4)
 _icon_bytes = []
 
 
-def _flatten(im):
-    im = ImageOps.exif_transpose(im)
-    if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
-        im = im.convert("RGBA")
-        bg = Image.new("RGB", im.size, (30, 34, 44))
-        bg.paste(im, mask=im.split()[-1])
-        return bg
-    return im.convert("RGB")
-
-
-def picture_bytes(path, width=None):
-    """JPEG bytes of a thumbnail (cover-scaled so the SHORT side == width) or of a screen-size version."""
-    st = os.stat(path)
-    tag = f"{pid(path)}_{width or 'full'}_{int(st.st_mtime)}_{st.st_size}"
-    cached = os.path.join(THUMB_DIR, tag + ".jpg")
-    if os.path.exists(cached):
-        with open(cached, "rb") as f:
-            return f.read(), "image/jpeg", tag
-    if width is None:  # full size: original file when it is already a normal web picture
-        with Image.open(path) as im0:
-            small = max(im0.size) <= FULL_MAX
-        mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
-        if small and mime in ("image/jpeg", "image/png", "image/webp", "image/gif"):
-            with open(path, "rb") as f:
-                return f.read(), mime, tag
+def picture_bytes(path, width=None, fit=None):
+    """(bytes, mime, tag) of a picture. width: cover thumbnail (short side); fit: screen-size picture (longest side);
+    neither: the original when it is already a normal web picture, otherwise a 2400 px JPEG. Everything is served from
+    the shared on-disk cache, so each picture is decoded and scaled only once."""
     with _thumb_slots:
-        with Image.open(path) as im:
-            if width:
-                im.draft("RGB", (width * 2, width * 2))
-            im = _flatten(im)
-        w, h = im.size
         if width:
-            s = width / min(w, h)
-            if s < 1:
-                im = im.resize((max(1, round(w * s)), max(1, round(h * s))), Image.LANCZOS)
-            w, h = im.size
-            lim = width * 4  # absurdly long panoramas: keep the centre
-            if w > lim:
-                im = im.crop(((w - lim) // 2, 0, (w + lim) // 2, h))
-            elif h > lim:
-                im = im.crop((0, (h - lim) // 2, w, (h + lim) // 2))
-        elif max(w, h) > FULL_MAX:
-            s = FULL_MAX / max(w, h)
-            im = im.resize((round(w * s), round(h * s)), Image.LANCZOS)
-        buf = io.BytesIO()
-        im.save(buf, "JPEG", quality=84 if width else 88)
-    data = buf.getvalue()
-    try:
-        os.makedirs(THUMB_DIR, exist_ok=True)
-        with open(cached, "wb") as f:
-            f.write(data)
-    except OSError:
-        pass
-    return data, "image/jpeg", tag
+            out, key = core.cached_thumb(path, core.bucket(width), "cover", 82)
+        else:
+            size = core.bucket(fit or FULL_MAX, core.FIT_SIZES)
+            if not fit:
+                with Image.open(path) as im0:
+                    small = max(im0.size) <= FULL_MAX
+                mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
+                if small and mime in ("image/jpeg", "image/png", "image/webp", "image/gif"):
+                    st = os.stat(path)
+                    with open(path, "rb") as f:
+                        return f.read(), mime, f"{pid(path)}_o_{int(st.st_mtime)}_{st.st_size}"
+            out, key = core.cached_thumb(path, size, "fit", 86)
+    with open(out, "rb") as f:
+        return f.read(), "image/jpeg", key
+
+
+_warm_gen = [0]
+
+
+def warm_cache(lib):
+    """Pre-create the thumbnails the web UI asks for first (cards, avatars) in a low-priority background thread."""
+    _warm_gen[0] += 1
+    gen = _warm_gen[0]
+    jobs = []
+    with lib.lock:
+        arts = sorted(lib.artists.values(), key=lambda a: a["name"].lower())
+        for a in arts:
+            if a.get("avatar"):
+                jobs += [(a["avatar"], 96, "cover"), (a["avatar"], 192, "cover")]
+        for a in arts:
+            for d in a.get("designs", []):
+                if d.get("images"):
+                    jobs.append((d["images"][0], 480, "cover"))
+
+    def run():
+        try:
+            core.warm_thumbs(jobs, workers=2, should_stop=lambda: gen != _warm_gen[0])
+        except Exception:  # noqa: BLE001
+            pass
+    threading.Thread(target=run, name="warm-thumbs", daemon=True).start()
 
 
 def app_icon():
@@ -668,12 +660,16 @@ class Handler(BaseHTTPRequestHandler):
         path = LIB.ids.get(ident)
         if not path or not os.path.isfile(path):
             return self._err(404, "Picture not found")
-        width = None
-        if kind == "thumb":
-            want = int(q.get("w", 360) or 360)
-            width = next((s for s in THUMB_SIZES if s >= want), THUMB_SIZES[-1])
+        width = fit = None
         try:
-            data, mime, tag = picture_bytes(path, width)
+            if kind == "thumb":
+                width = int(q.get("w", 360) or 360)
+            elif q.get("w"):
+                fit = int(q["w"])
+        except ValueError:
+            return self._err(400, "Bad size")
+        try:
+            data, mime, tag = picture_bytes(path, width, fit)
         except Exception:  # noqa: BLE001
             return self._err(415, "Cannot read this picture")
         etag = f'"{tag}"'
@@ -788,6 +784,7 @@ def main():
     HTTPS_COOKIE = args.secure_cookie
 
     AUTH = Auth(not args.no_pin, args.pin)
+    warm_cache(LIB)  # thumbnails of an already scanned library, ready before the first visitor asks
     if args.folder and os.path.isdir(args.folder) and not LIB.artists:
         LIB.root = os.path.abspath(args.folder)
         core.save_config(folder=LIB.root)

@@ -74,6 +74,19 @@ through their product feeds, other sites through schema.org product data or by f
 name, and pictures come from the product page's own gallery (not from "related products"). Ecwid shops (common on WordPress sites, e.g. sanix3d.com) are supported: the full picture gallery of a product is read from Ecwid's storefront data. Sites that block automatic access or
 build their pages only with JavaScript may not work - the finder then tells you so.
 
+## Fast picture loading
+
+Big renders are decoded **once**: the app and the web server keep small scaled-down JPEG copies in a cache folder
+(`.design_browser_thumbs` next to the saved scan data; safe to delete - it is rebuilt on demand).
+
+* **Desktop app (Windows and Linux):** pictures are loaded by background threads, the ones on screen first, so the
+  window never freezes while scrolling or opening a model. Changing artist or opening the gallery shows pictures
+  almost instantly after the first time; the gallery prepares the next pictures ahead of you.
+* **Web / iPad:** the server builds the card and avatar thumbnails in the background after a scan or start, sends
+  them with cache headers (a second visit loads from the iPad's own cache), and the gallery shows a 1600 px version
+  (about 0.4 MB instead of 5 MB or more) with a blurred preview while it arrives. "Open original" still gives the
+  full-size file.
+
 ## Desktop app on Linux
 
 The desktop app (`design_browser.py`) runs on Linux as well as on Windows, with the same features.
