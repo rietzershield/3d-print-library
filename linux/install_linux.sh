@@ -20,11 +20,32 @@ for a in "$@"; do
 done
 PORT="${PORT:-8765}"
 
+# Creates $APP_DIR/.venv with pip. A broken leftover .venv (e.g. from a run without python3-venv) is replaced.
+make_venv() {
+  local PYV; PYV="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+  if [ -d "$APP_DIR/.venv" ] && [ ! -x "$APP_DIR/.venv/bin/python" ]; then rm -rf "$APP_DIR/.venv"; fi
+  if [ ! -x "$APP_DIR/.venv/bin/python" ]; then
+    python3 -m venv "$APP_DIR/.venv" >/dev/null 2>&1 || true
+  fi
+  if [ ! -x "$APP_DIR/.venv/bin/python" ] || ! "$APP_DIR/.venv/bin/python" -m pip --version >/dev/null 2>&1; then
+    # venv exists but has no pip: try to add it, otherwise ask for the missing package
+    "$APP_DIR/.venv/bin/python" -m ensurepip --upgrade >/dev/null 2>&1 || true
+  fi
+  if [ ! -x "$APP_DIR/.venv/bin/python" ] || ! "$APP_DIR/.venv/bin/python" -m pip --version >/dev/null 2>&1; then
+    rm -rf "$APP_DIR/.venv"
+    echo "Could not create a Python virtual environment with pip."
+    echo "  Debian / Ubuntu / Mint:  sudo apt install python3-venv python3-pip   (or: python${PYV}-venv)"
+    echo "  Fedora:                  sudo dnf install python3-pip"
+    echo "  Arch / Manjaro:          sudo pacman -S python-pip"
+    echo "Then run this script again."
+    exit 1
+  fi
+}
+
 command -v python3 >/dev/null || { echo "python3 is required (e.g. sudo apt install python3 python3-venv)"; exit 1; }
 echo "==> Creating virtual environment in $APP_DIR/.venv"
-python3 -m venv "$APP_DIR/.venv" || { echo "python3-venv is missing: sudo apt install python3-venv"; exit 1; }
-"$APP_DIR/.venv/bin/pip" install --quiet --upgrade pip
-"$APP_DIR/.venv/bin/pip" install --quiet Pillow
+make_venv
+"$APP_DIR/.venv/bin/python" -m pip install --quiet Pillow
 chmod +x "$APP_DIR/linux/start_web.sh"
 
 if [ "$MODE" = "none" ]; then
@@ -46,7 +67,7 @@ Description=3D Print Library (web)
 After=network-online.target
 
 [Service]
-ExecStart=$APP_DIR/.venv/bin/python $APP_DIR/design_server.py $ARGS
+ExecStart="$APP_DIR/.venv/bin/python" "$APP_DIR/design_server.py" $ARGS
 Restart=on-failure
 RestartSec=5
 
@@ -70,7 +91,7 @@ Wants=network-online.target
 [Service]
 User=$SVC_USER
 Environment=DESIGN_BROWSER_HOME=$DATA_DIR
-ExecStart=$APP_DIR/.venv/bin/python $APP_DIR/design_server.py $ARGS
+ExecStart="$APP_DIR/.venv/bin/python" "$APP_DIR/design_server.py" $ARGS
 Restart=on-failure
 RestartSec=5
 
