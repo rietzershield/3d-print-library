@@ -74,6 +74,22 @@ through their product feeds, other sites through schema.org product data or by f
 name, and pictures come from the product page's own gallery (not from "related products"). Ecwid shops (common on WordPress sites, e.g. sanix3d.com) are supported: the full picture gallery of a product is read from Ecwid's storefront data. Sites that block automatic access or
 build their pages only with JavaScript may not work - the finder then tells you so.
 
+## Desktop app on Linux
+
+The desktop app (`design_browser.py`) runs on Linux as well as on Windows, with the same features.
+
+```bash
+sudo apt install python3-tk python3-venv       # Fedora: sudo dnf install python3-tkinter   Arch: sudo pacman -S tk
+bash linux/install_desktop.sh                  # creates .venv, installs Pillow and adds "3D Print Library" to your applications menu
+```
+
+Start it from the applications menu, or with `bash linux/start_desktop.sh`. Settings and scan results are stored in your
+home folder (`~/.design_browser*.json`), the same as on Windows.
+
+On Linux the app picks a good installed font (Inter, Noto Sans, Ubuntu, DejaVu Sans ...), uses the PNG icon, scrolls with the
+X11 mouse wheel, and does its background work through a thread-safe queue. "Open artist folder" uses `xdg-open`.
+The desktop app needs a screen. On a server without one use the web version (next section).
+
 ## Hosting the web part on a Linux machine
 
 Only `library_core.py`, `design_server.py`, `web_ui.html` (and Pillow) are needed - no tkinter, no desktop. Python 3.9+.

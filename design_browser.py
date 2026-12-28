@@ -21,13 +21,21 @@ Run:  python design_browser.py
 """
 import json
 import os
+import queue
 import subprocess
 import sys
 import threading
 import time
 import urllib.parse
 import webbrowser
-import tkinter as tk
+try:
+    import tkinter as tk
+except ImportError:  # Linux: Tk is a separate package
+    sys.exit("tkinter is not installed.\n"
+             "  Debian / Ubuntu / Mint:  sudo apt install python3-tk python3-pil.imagetk\n"
+             "  Fedora:                  sudo dnf install python3-tkinter\n"
+             "  Arch:                    sudo pacman -S tk\n"
+             "(Only the web version - design_server.py - works without it.)")
 from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
@@ -52,7 +60,63 @@ ACCENT_HOVER = "#9279ff"
 SELECT = "#232838"
 CHIP_BG = "#2a2450"
 CHIP_FG = "#b9a9ff"
-FONT = "Segoe UI"
+IS_WIN = sys.platform.startswith("win")
+IS_MAC = sys.platform == "darwin"
+FONT = "Segoe UI"  # replaced by the best available font when the window starts (see pick_font)
+
+
+def pick_font(root):
+    """Segoe UI on Windows; on Linux / macOS the first nice sans-serif font that is installed."""
+    global FONT
+    from tkinter import font as tkfont
+    have = {f.lower(): f for f in tkfont.families(root)}
+    for name in ("Segoe UI", "SF Pro Text", "Helvetica Neue", "Inter", "Noto Sans", "Ubuntu", "Cantarell",
+                 "DejaVu Sans", "Liberation Sans", "Roboto", "Arial", "Helvetica"):
+        if name.lower() in have:
+            FONT = have[name.lower()]
+            return
+    FONT = tkfont.nametofont("TkDefaultFont").actual("family")
+
+
+def wheel_units(e):
+    """Scroll amount for a mouse-wheel event on Windows (delta 120), macOS (small delta) and X11 (Button-4/5)."""
+    if getattr(e, "num", None) == 4:
+        return -3
+    if getattr(e, "num", None) == 5:
+        return 3
+    if IS_MAC:
+        return int(-e.delta) or (-1 if e.delta > 0 else 1)
+    return int(-e.delta / 120) or (-1 if e.delta > 0 else 1)
+
+
+def bind_wheel(widget, func, add=None):
+    """Bind the mouse wheel in a way that also works on Linux (X11 sends Button-4 / Button-5)."""
+    widget.bind("<MouseWheel>", func, add)
+    if not (IS_WIN or IS_MAC):
+        widget.bind("<Button-4>", func, add)
+        widget.bind("<Button-5>", func, add)
+
+
+def bind_wheel_all(widget, func):
+    widget.bind_all("<MouseWheel>", func)
+    if not (IS_WIN or IS_MAC):
+        widget.bind_all("<Button-4>", func)
+        widget.bind_all("<Button-5>", func)
+
+
+def set_window_icon(win):
+    """Window / taskbar icon: .ico on Windows, PNG elsewhere (also inherited by the gallery / finder windows)."""
+    here = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    try:
+        if IS_WIN:
+            win.iconbitmap(default=os.path.join(here, "app_icon.ico"))
+        else:
+            from PIL import Image, ImageTk
+            im = Image.open(os.path.join(here, "app_icon.png")).convert("RGBA")
+            win._icons = [ImageTk.PhotoImage(im.resize((n, n), Image.LANCZOS)) for n in (256, 64, 32)]
+            win.iconphoto(True, *win._icons)
+    except Exception:
+        pass
 
 SCALE = 1.0  # set from the screen DPI when the window starts
 
@@ -149,6 +213,8 @@ def open_path(path):
 
 def dark_titlebar(win):
     """Dark window title bar on Windows 10/11."""
+    if not IS_WIN:
+        return
     try:
         import ctypes
         win.update()
@@ -237,7 +303,7 @@ class Gallery(tk.Toplevel):
         self.bind("<Left>", lambda e: self.images and self.show(self.index - 1))
         self.bind("<Right>", lambda e: self.images and self.show(self.index + 1))
         self.bind("<Escape>", lambda e: self.destroy())
-        self.bind("<MouseWheel>", lambda e: self.sc.yview_scroll(int(-e.delta / 120), "units"))
+        bind_wheel(self, lambda e: self.sc.yview_scroll(wheel_units(e), "units"))
         dark_titlebar(self)
         self.focus_set()
 
@@ -398,7 +464,7 @@ class ImageFinder(tk.Toplevel):
         win = self.sc.create_window((0, 0), window=self.inner, anchor="nw")
         self.inner.bind("<Configure>", lambda e: self.sc.configure(scrollregion=self.sc.bbox("all")))
         self.sc.bind("<Configure>", lambda e: self.sc.itemconfigure(win, width=e.width))
-        self.bind("<MouseWheel>", lambda e: self.sc.yview_scroll(int(-e.delta / 120), "units"))
+        bind_wheel(self, lambda e: self.sc.yview_scroll(wheel_units(e), "units"))
         dark_titlebar(self)
 
     def say(self, text):
@@ -407,7 +473,7 @@ class ImageFinder(tk.Toplevel):
 
     def _ui(self, fn, *args):
         try:
-            self.after(0, fn, *args)
+            self.app.post(fn, *args)
         except Exception:
             pass
 
@@ -559,14 +625,16 @@ class ImageFinder(tk.Toplevel):
 
 class App(tk.Tk):
     def __init__(self):
-        super().__init__()
+        super().__init__(className="3DPrintLibrary")  # WM_CLASS on Linux (taskbar grouping / .desktop file)
         global SCALE
         SCALE = max(1.0, self.winfo_fpixels("1i") / 96.0)
+        pick_font(self)
+        # Worker threads never touch Tk directly (not safe on Linux / macOS): they post work to this queue,
+        # which the main thread empties every 30 ms.
+        self._uiq = queue.Queue()
+        self._drain_ui()
         self.title("3D Print Library")
-        try:  # window, title bar and taskbar icon (also used by the gallery / finder windows)
-            self.iconbitmap(default=os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "app_icon.ico"))
-        except Exception:
-            pass
+        set_window_icon(self)
         self.geometry(f"{px(1280)}x{px(800)}")
         self.minsize(px(900), px(560))
         self.configure(bg=BG)
@@ -596,6 +664,22 @@ class App(tk.Tk):
             last = load_config().get("folder")
             self.root_dir = last if last and os.path.isdir(last) else None
         self.update_status()
+
+    def post(self, fn, *args):
+        """Run fn(*args) on the main (Tk) thread. Safe to call from any thread."""
+        self._uiq.put((fn, args))
+
+    def _drain_ui(self):
+        try:
+            while True:
+                fn, args = self._uiq.get_nowait()
+                try:
+                    fn(*args)
+                except Exception as e:  # a failing callback must not stop the loop
+                    print("UI callback failed:", e, file=sys.stderr)
+        except queue.Empty:
+            pass
+        self.after(30, self._drain_ui)
 
     # -- styling
     def _style(self):
@@ -716,11 +800,11 @@ class App(tk.Tk):
         self.canvas.bind("<Configure>", self.on_resize)
         self.grid_frame.bind("<Configure>", lambda e: self.canvas.configure(
             scrollregion=(0, 0, self.grid_frame.winfo_reqwidth() + px(18), self.grid_frame.winfo_reqheight())))
-        self.bind_all("<MouseWheel>", self.on_wheel)
+        bind_wheel_all(self, self.on_wheel)
 
     def on_wheel(self, e):
         if e.widget.winfo_toplevel() is self:
-            self.canvas.yview_scroll(int(-e.delta / 120), "units")
+            self.canvas.yview_scroll(wheel_units(e), "units")
 
     # -- scanning
     def choose_folder(self):
@@ -746,10 +830,10 @@ class App(tk.Tk):
         def work():
             try:
                 result = scan_library(folder, on_progress)
-                self.after(0, lambda: self.scan_done(result))
+                self.post(self.scan_done, result)
             except Exception as e:
                 msg = str(e)
-                self.after(0, lambda: self.scan_failed(msg))
+                self.post(self.scan_failed, msg)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -760,7 +844,7 @@ class App(tk.Tk):
             now = time.monotonic()
             if now - last[0] >= 0.05 or done >= total:  # throttle UI updates
                 last[0] = now
-                self.after(0, self.update_progress, done, total, label)
+                self.post(self.update_progress, done, total, label)
         return on_progress
 
     def update_status(self):
@@ -829,10 +913,10 @@ class App(tk.Tk):
         def work():
             try:
                 new = scan_artist(art["name"], art["paths"], on_progress)
-                self.after(0, lambda: self.artist_done(key, new))
+                self.post(self.artist_done, key, new)
             except Exception as e:
                 msg = str(e)
-                self.after(0, lambda: self.scan_failed(msg))
+                self.post(self.scan_failed, msg)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1040,14 +1124,19 @@ class App(tk.Tk):
 
 
 if __name__ == "__main__":
-    try:  # show OUR icon in the taskbar instead of the Python icon
-        import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("3DPrintLibrary.Desktop")
-    except Exception:
-        pass
-    try:  # crisp text on high-DPI Windows screens
-        import ctypes
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:
-        pass
-    App().mainloop()
+    if IS_WIN:
+        try:  # show OUR icon in the taskbar instead of the Python icon
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("3DPrintLibrary.Desktop")
+        except Exception:
+            pass
+        try:  # crisp text on high-DPI Windows screens
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+    try:
+        app = App()
+    except tk.TclError as e:  # e.g. no display (SSH session / server)
+        sys.exit(f"Cannot open a window: {e}\nOn a machine without a screen use the web version:  python3 design_server.py")
+    app.mainloop()
