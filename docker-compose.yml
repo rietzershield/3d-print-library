@@ -6,7 +6,7 @@ services:
     ports:
       - "8765:8765"
     environment:
-      LIBRARY_PIN: "change-me"        # the PIN you log in with from the browser
+      # LIBRARY_PIN: "123456"         # optional: uncomment to ask for a PIN in the browser
     volumes:
       - /path/to/your/3d/library:/library   # your artist folders (needs write access for downloaded pictures)
       - 3dlib-data:/data                    # settings, scan results, thumbnails

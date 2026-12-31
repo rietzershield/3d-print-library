@@ -9,7 +9,7 @@ Browse a folder of 3D-printable designs from many digital artists. Designs are g
 - **Gallery** with every picture of a model (swipe on touch screens).
 - **Recently added** section per artist: models that appeared since the previous scan are listed at the top with a NEW badge until you press *Mark as seen*. The first scan never marks anything as new.
 - **Find missing pictures** online only for models whose folder contains no image files at all, using the artist's own website (any shop or portfolio page, Gumroad pages also work), their Cults3D page or the Cults3D GraphQL API. Downloads go to `<Artist>/<Model>/Renders/`.
-- **Web access**: the same library in Safari/Chrome on an iPad or phone over your home network (PIN protected).
+- **Web access**: the same library in Safari/Chrome on an iPad or phone over your home network (no login by default; an optional PIN can be switched on).
 - Recognised model files: `.stl .3mf .obj .step .stp .gcode .amf .ply .scad .f3d .blend .lys .ctb .chitubox`
 
 ## Folder layout
@@ -36,7 +36,7 @@ python design_browser.py          # desktop app
 python design_server.py           # web access (or double-click start_web.bat)
 ```
 
-`design_server.py` prints an address such as `http://192.168.1.20:8765` and a PIN. Open the address on the iPad (same Wi-Fi) and enter the PIN once. The desktop app and the web server share the same saved scan.
+`design_server.py` prints an address such as `http://192.168.1.20:8765`. Open it on the iPad (same Wi-Fi) - there is no PIN. (Want one? start with `--pin 123456`.) The desktop app and the web server share the same saved scan.
 
 Run `create_shortcuts.bat` once to put desktop shortcuts with the app icon on your desktop.
 
@@ -115,12 +115,12 @@ bash linux/install_linux.sh --no-service       # creates .venv and installs Pill
 bash linux/start_web.sh --folder /srv/3d-library --pin 123456
 ```
 
-Then open `http://<ip-of-the-linux-machine>:8765` on the iPad / any browser and log in with the PIN.
+Then open `http://<ip-of-the-linux-machine>:8765` on the iPad / any browser - no login is needed (use `--pin` if you want one).
 
 **Run it as a service that starts at boot (systemd)**
 
 ```bash
-sudo PIN=123456 bash linux/install_linux.sh /srv/3d-library      # system service, runs as the user who ran sudo
+sudo bash linux/install_linux.sh /srv/3d-library      # system service, runs as the user who ran sudo
 bash linux/install_linux.sh /srv/3d-library --user              # or a user service, no root
 journalctl -u 3d-print-library -f                                # log (use --user for the user service)
 ```
@@ -131,7 +131,7 @@ Settings, scan results and thumbnails go to `/var/lib/3d-print-library` (system 
 **Docker**
 
 ```bash
-# edit docker-compose.yml: the library path, the PIN, and optionally `user:`
+# edit docker-compose.yml: the library path, and optionally `user:`
 docker compose up -d --build
 ```
 
@@ -141,7 +141,7 @@ docker compose up -d --build
 **Notes**
 
 - "Show on PC" is hidden automatically on a machine without a screen.
-- The PIN and the traffic are not encrypted on plain HTTP. For access from outside your home network use a VPN (WireGuard / Tailscale),
+- **There is no login by default**: anyone on your network can open and change the library (including "Show on PC" and the finder). Only use it on a network you trust, or use a VPN / `--pin 123456`. Traffic is not encrypted on plain HTTP. For access from outside your home network use a VPN (WireGuard / Tailscale),
   or put a reverse proxy with HTTPS in front (Caddy, nginx) and start the server with `--host 127.0.0.1 --secure-cookie`.
 - Open the port if a firewall is active, e.g. `sudo ufw allow 8765/tcp`.
 - A library folder on a NAS works when it is mounted on the Linux machine (NFS / SMB). Folder names are case-sensitive on Linux.

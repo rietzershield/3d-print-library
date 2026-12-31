@@ -5,7 +5,7 @@
 #   ./linux/install_linux.sh /path/to/your/3d/library --user     # as a systemd *user* service, no root needed
 #   ./linux/install_linux.sh --no-service                        # only create the virtual environment
 #
-# Optional: PORT=8765  PIN=123456  SERVICE_USER=youruser   (environment variables)
+# Optional: PORT=8765  PIN=123456 (only if you want a PIN; default is none)  SERVICE_USER=youruser   (environment variables)
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -77,7 +77,7 @@ UNIT
   systemctl --user daemon-reload
   systemctl --user enable --now 3d-print-library.service
   loginctl enable-linger "$USER" 2>/dev/null || echo "(run 'sudo loginctl enable-linger $USER' so it also starts without you logged in)"
-  echo; echo "Running. Show the PIN / address with:  journalctl --user -u 3d-print-library -n 20"
+  echo; echo "Running. Show the address with:  journalctl --user -u 3d-print-library -n 20"
 else
   [ "$(id -u)" -eq 0 ] || { echo "Run with sudo for a system service, or add --user."; exit 1; }
   SVC_USER="${SERVICE_USER:-${SUDO_USER:-root}}"
@@ -100,7 +100,7 @@ WantedBy=multi-user.target
 UNIT
   systemctl daemon-reload
   systemctl enable --now 3d-print-library.service
-  echo; echo "Running as user '$SVC_USER'. Show the PIN / address with:  journalctl -u 3d-print-library -n 20"
+  echo; echo "Running as user '$SVC_USER'. Show the address with:  journalctl -u 3d-print-library -n 20"
 fi
 echo "Open  http://<this-machine>:$PORT  in a browser. The service user needs write access to the library folder"
 echo "(downloaded pictures are saved into <Artist>/<Model>/Renders)."

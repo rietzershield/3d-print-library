@@ -5,7 +5,7 @@ Run on the PC that holds the library:
 
     python design_server.py                 (then open the printed address in Safari)
     python design_server.py --port 8765 --pin 123456
-    python design_server.py --no-pin        (no login - only on a network you fully trust)
+    python design_server.py               (no login - only on a network you fully trust)
 
 Everything the desktop app can do is available in the browser: scan the library, rescan a
 single artist, browse artists and designs, see every picture of a model, find missing
@@ -773,8 +773,8 @@ def main():
                     help="address to listen on (default: all; use 127.0.0.1 behind a reverse proxy) [env LIBRARY_HOST]")
     ap.add_argument("--port", type=int, default=int(env("LIBRARY_PORT", "8765")), help="[env LIBRARY_PORT]")
     ap.add_argument("--pin", default=env("LIBRARY_PIN"),
-                    help="PIN to log in with (default: a random one that is remembered) [env LIBRARY_PIN]")
-    ap.add_argument("--no-pin", action="store_true", help="do not ask for a PIN (trusted networks only!)")
+                    help="optional: ask for this PIN before showing the library (default: no PIN) [env LIBRARY_PIN]")
+    ap.add_argument("--no-pin", action="store_true", help="never ask for a PIN (this is already the default)")
     ap.add_argument("--folder", default=env("LIBRARY_FOLDER"),
                     help="library folder (if none has been chosen yet) [env LIBRARY_FOLDER]")
     ap.epilog = "Settings, scan results and thumbnails are kept in the home folder; set DESIGN_BROWSER_HOME to change that."
@@ -783,7 +783,7 @@ def main():
     args = ap.parse_args()
     HTTPS_COOKIE = args.secure_cookie
 
-    AUTH = Auth(not args.no_pin, args.pin)
+    AUTH = Auth(bool(args.pin) and not args.no_pin, args.pin)
     warm_cache(LIB)  # thumbnails of an already scanned library, ready before the first visitor asks
     if args.folder and os.path.isdir(args.folder) and not LIB.artists:
         LIB.root = os.path.abspath(args.folder)
@@ -801,7 +801,7 @@ def main():
     if AUTH.required:
         print(f"  PIN:               {AUTH.pin}")
     else:
-        print("  PIN:               (disabled - anyone on your network can open this!)")
+        print("  Login:             none - anyone on your network can open this (add --pin 123456 to require a PIN)")
     print(f"  Library:           {LIB.root or 'not chosen yet - choose it in the browser'}"
           f"  ({sum(len(a['designs']) for a in LIB.artists.values())} designs in the saved scan)")
     print(f"  Settings/cache:    {core.DATA_DIR}")
